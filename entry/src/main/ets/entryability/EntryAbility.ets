@@ -12,7 +12,19 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
-    windowStage.loadContent('pages/Index', (err: BusinessError) => {
+    try {
+      const mainWindow = windowStage.getMainWindowSync();
+      mainWindow.setWindowLayoutFullScreen(true);
+      mainWindow.setWindowSystemBarProperties({
+        statusBarColor: '#00000000',
+        statusBarContentColor: '#FFFFFF',
+        navigationBarColor: '#00000000',
+        navigationBarContentColor: '#FFFFFF'
+      });
+    } catch (e) {
+      console.warn(`[LumenWindow] immersive window setup failed: ${e}`);
+    }
+    windowStage.loadContent('pages/LibraryHomePage', (err: BusinessError) => {
       if (err.code) {
         console.error(`loadContent failed: ${err.code} ${err.message}`);
         return;

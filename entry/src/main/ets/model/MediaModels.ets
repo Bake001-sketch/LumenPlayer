@@ -103,6 +103,8 @@ export interface MediaItem {
   productionYear?: number;
   /** 社区评分（0~10） */
   communityRating?: number;
+  /** 可选：Jellyfin 媒体库集合类型（movies / tvshows / music / books / photos 等） */
+  collectionType?: string;
   /** 所属剧集（Series）Id，单集/季可用 */
   seriesId?: string;
   /** 所属剧集名称 */

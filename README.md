@@ -1,6 +1,6 @@
 # 流光播放器 LumenPlayer
 
-纯血鸿蒙（HarmonyOS NEXT / ArkTS）原生媒体播放器：Jellyfin + WebDAV 双数据源、原生播放器、11 种横屏拇指控制布局，以及音乐、离线下载、书籍、Seerr、控制面板等功能。
+纯血鸿蒙（HarmonyOS NEXT / ArkTS）原生媒体播放器：本地 + WebDAV + Jellyfin 多来源媒体库（SMB 架构预留）、原生播放器、11 种横屏拇指控制布局，以及音乐、离线下载、书籍、Seerr、控制面板等功能。
 
 > **许可证**：本项目以 **MIT** 许可发布，详见 [LICENSE](LICENSE)。来源与致谢见文末「来源与致谢」。
 
@@ -33,7 +33,8 @@
   - 控制面板：Jellyfin 系统概览、活动会话、计划任务（运行/停止）、虚拟媒体库与用户列表（见 `pages/ControlPanelPage.ets`、`datasource/jellyfin/JellyfinAdmin.ets`）
   - 书籍阅读器：Jellyfin 书籍库浏览、EPUB 下载/解压/目录解析/分页排版、字号调节与阅读进度持久化（见 `pages/BooksPage.ets`、`pages/BookReaderPage.ets`、`datasource/books/EpubReader.ets`）
   - 照片查看器：Jellyfin 照片网格、全屏查看、双指缩放/拖动平移/双击缩放与上一张/下一张切换（见 `pages/PhotosPage.ets`）
-- **界面设计系统**：统一深色设计令牌 `common/UiTheme.ets`（背景/表面/输入框/描边/文字层级/强调色），修复添加数据源表单与原生下拉菜单在深色主题下文字不可读的问题（改为高对比输入框、标签化表单与自定义服务类型分段选择），首页增加品牌标识、渐变背景与更清晰的层次，离线和设置页统一卡片与统计样式
+- **媒体库优先界面**：启动直接进入上次使用的媒体库；全屏沉浸内容，不显示应用名/来源 Tab；Jellyfin 首页库为全屏 Hero + 继续观看/下一集/最近添加/最近音乐横向货架，其他库为 Hero + 响应式海报墙；右上角仅保留搜索与媒体库切换两个极小半透明入口，切换抽屉底部进入管理来源/离线/设置；支持默认库记忆、来源自动发现与缓存、SMB 添加来源占位入口（详见 [docs/DESIGN_LIBRARY_FIRST.md](docs/DESIGN_LIBRARY_FIRST.md)）
+- **界面设计系统**：统一深色设计令牌 `common/UiTheme.ets`（背景/表面/输入框/描边/文字层级/强调色），表单与深色主题高对比，离线和设置页统一卡片与统计样式
 
 ## 工程结构
 
@@ -47,6 +48,7 @@ LumenPlayer/
         ├── entryability/EntryAbility.ets       入口，初始化 AppEnv（filesDir/cacheDir/deviceId）
         ├── common/
         │   ├── AppEnv.ets                      运行期目录、设备 ID
+        │   ├── LibraryStore.ets                媒体库发现/缓存、上次使用库记录
         │   └── HttpClient.ets                  通用 HTTP 封装（支持 PROPFIND 等自定义方法）
         ├── model/MediaModels.ets               统一模型：SourceConfig / MediaItem / PlaybackResource / MediaProvider
         ├── player/NativePlayer.ets             AVPlayer 封装：状态机、请求头注入、轨道、倍速、seek、进度事件
@@ -57,7 +59,8 @@ LumenPlayer/
         │   ├── JellyfinProvider.ets            Jellyfin 12.x
         │   └── SmbProvider.ets                 SMB 占位
         └── pages/
-            ├── Index.ets                       媒体库页：来源切换、添加/删除来源、海报/进度展示、目录浏览、导入本地视频
+            ├── LibraryHomePage.ets             沉浸式媒体库首页：Hero/货架/海报墙、隐藏入口、切换抽屉、搜索
+            ├── SourceManagePage.ets            媒体来源管理与新增来源（WebDAV/Jellyfin/SMB 占位）
             └── PlayerPage.ets                  播放页：XComponent + NativePlayer + 自绘控件/倍速/音轨/字幕
 ```
 

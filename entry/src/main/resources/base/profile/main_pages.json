@@ -1,6 +1,7 @@
 {
   "src": [
-    "pages/Index",
+    "pages/LibraryHomePage",
+    "pages/SourceManagePage",
     "pages/PlayerPage",
     "pages/ItemDetailPage",
     "pages/OfflinePage",

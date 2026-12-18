@@ -398,6 +398,9 @@ export class JellyfinProvider implements MediaProvider {
       subTitle: subTitle,
       genres: genresText
     };
+    if (it.CollectionType && it.CollectionType.length > 0) {
+      item.collectionType = it.CollectionType;
+    }
     if (it.ProductionYear !== undefined && it.ProductionYear > 0) {
       item.productionYear = it.ProductionYear;
     }
