@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1220"/>
+      <stop offset="1" stop-color="#111C38"/>
+    </linearGradient>
+    <linearGradient id="aurora" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#27D2BF"/>
+      <stop offset="0.48" stop-color="#4DA3FF"/>
+      <stop offset="1" stop-color="#8B6CFF"/>
+    </linearGradient>
+    <linearGradient id="streak" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#27D2BF" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#4DA3FF" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#8B6CFF" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="44%" r="58%">
+      <stop offset="0" stop-color="#4DA3FF" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#4DA3FF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="34"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="512" cy="512" r="440" fill="url(#glow)"/>
+  <path d="M-80 672 C 220 520 380 760 620 640 C 800 550 920 560 1120 430" fill="none" stroke="url(#streak)" stroke-width="56" stroke-linecap="round" filter="url(#soft)"/>
+  <path d="M-60 352 C 200 430 340 205 560 300 C 760 386 880 300 1090 246" fill="none" stroke="url(#streak)" stroke-width="34" stroke-linecap="round" filter="url(#soft)"/>
+  <circle cx="512" cy="512" r="292" fill="#0B1220" fill-opacity="0.5"/>
+  <circle cx="512" cy="512" r="292" fill="none" stroke="url(#aurora)" stroke-width="46"/>
+  <path d="M440 384 L664 512 L440 640 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="44" stroke-linejoin="round"/>
+</svg>
