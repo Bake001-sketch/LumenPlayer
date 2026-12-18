@@ -1,0 +1,13 @@
+/node_modules
+/oh_modules
+/.hvigor
+/.idea
+/build
+/entry/build
+/entry/oh_modules
+/local.properties
+*.har
+*.hap
+*.hsp
+*.app
+.DS_Store

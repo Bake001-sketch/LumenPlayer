@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "LumenPlayer 主模块" },
+    { "name": "EntryAbility_desc", "value": "流光播放器" },
+    { "name": "EntryAbility_label", "value": "流光播放器" }
+  ]
+}

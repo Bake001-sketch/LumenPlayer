@@ -1,0 +1,7 @@
+{
+  "modelVersion": "26.0.0",
+  "description": "LumenPlayer - 可扩展的纯血鸿蒙媒体播放器",
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {}
+}
