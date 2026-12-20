@@ -163,6 +163,26 @@ export interface SubtitleSource {
   language: string;
 }
 
+/** Jellyfin Trickplay 预览图元数据（雪碧图切片） */
+export interface TrickplayInfo {
+  /** 单张缩略图宽度（像素） */
+  width: number;
+  /** 单张缩略图高度（像素） */
+  height: number;
+  /** 雪碧图每行缩略图数量 */
+  tileWidth: number;
+  /** 雪碧图每列缩略图数量 */
+  tileHeight: number;
+  /** 缩略图总数 */
+  thumbnailCount: number;
+  /** 相邻缩略图时间间隔（毫秒） */
+  intervalMs: number;
+  /** 雪碧图 URL 前缀（末尾含 /，拼接 tileIndex.jpg） */
+  tileUrlPrefix: string;
+  /** 雪碧图查询参数（mediaSourceId；Jellyfin 12 需通过 Authorization 头鉴权） */
+  tileQuery: string;
+}
+
 export interface PlaybackResource {
   /** local：本地文件路径；remote：网络 URL */
   kind: string;
@@ -198,6 +218,8 @@ export interface PlaybackResource {
   versions?: MediaVersion[];
   /** 可选：当前播放版本 Id */
   currentVersionId?: string;
+  /** 可选：Jellyfin Trickplay 预览缩略图信息 */
+  trickplay?: TrickplayInfo;
 }
 
 /** 列表查询选项（排序 / 筛选 / 分页，由数据源按需支持） */

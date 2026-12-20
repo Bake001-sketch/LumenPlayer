@@ -12,6 +12,7 @@ import {
   SourceConfig,
   SourceType,
   SubtitleSource,
+  TrickplayInfo,
   formatSize
 } from '../model/MediaModels';
 import {
@@ -27,6 +28,19 @@ interface JellyfinUser {
 interface JellyfinFiltersResponse {
   Genres?: string[];
   Years?: number[];
+}
+
+interface JellyfinTrickplayInfo {
+  Width?: number;
+  Height?: number;
+  TileWidth?: number;
+  TileHeight?: number;
+  ThumbnailCount?: number;
+  Interval?: number;
+}
+
+interface JellyfinTrickplayResponse {
+  Trickplay?: Record<string, Record<string, JellyfinTrickplayInfo>>;
 }
 
 interface JellyfinAuthResponse {
@@ -719,6 +733,80 @@ export class JellyfinProvider implements MediaProvider {
     }
   }
 
+  /** 获取 Trickplay 预览图元数据（失败/未生成返回 undefined） */
+  private async fetchTrickplay(source: SourceConfig, base: string, itemId: string,
+    mediaSourceId: string): Promise<TrickplayInfo | undefined> {
+    try {
+      const url = `${base}/Users/${source.userId}/Items/${encodeURIComponent(itemId)}`;
+      const body = await this.getJson(url, source);
+      const data = JSON.parse(body) as JellyfinTrickplayResponse;
+      const tp = data.Trickplay;
+      if (!tp) {
+        return undefined;
+      }
+      // Jellyfin 返回结构：{ "<mediaSourceId>": { "<width>": TrickplayInfo } }
+      const msKeys = Object.keys(tp);
+      if (msKeys.length === 0) {
+        return undefined;
+      }
+      let chosenMsId = '';
+      if (mediaSourceId.length > 0 && tp[mediaSourceId] !== undefined) {
+        chosenMsId = mediaSourceId;
+      } else {
+        chosenMsId = msKeys[0];
+      }
+      const widthMap = tp[chosenMsId];
+      if (!widthMap) {
+        return undefined;
+      }
+      const widthKeys = Object.keys(widthMap);
+      let bestWidth = -1;
+      let bestMeta: JellyfinTrickplayInfo | undefined = undefined;
+      for (const wk of widthKeys) {
+        const w = parseInt(wk);
+        if (isNaN(w) || w <= 0) {
+          continue;
+        }
+        const meta = widthMap[wk];
+        if (!meta) {
+          continue;
+        }
+        const count = meta.ThumbnailCount !== undefined ? meta.ThumbnailCount : 0;
+        const interval = meta.Interval !== undefined ? meta.Interval : 0;
+        if (count <= 0 || interval <= 0) {
+          continue;
+        }
+        // 优先选择 320 宽度的预览图，接近预览气泡尺寸
+        if (bestWidth < 0 || Math.abs(w - 320) < Math.abs(bestWidth - 320)) {
+          bestWidth = w;
+          bestMeta = meta;
+        }
+      }
+      if (bestWidth < 0 || bestMeta === undefined) {
+        return undefined;
+      }
+      const bestMsId = chosenMsId;
+      const rawInterval = bestMeta.Interval !== undefined && bestMeta.Interval > 0 ? bestMeta.Interval : 10000;
+      const intervalMs = rawInterval >= 1000 ? rawInterval : rawInterval * 1000;
+      const width = bestMeta.Width !== undefined && bestMeta.Width > 0 ? bestMeta.Width : bestWidth;
+      const height = bestMeta.Height !== undefined && bestMeta.Height > 0
+        ? bestMeta.Height : Math.round(width * 9 / 16);
+      const info: TrickplayInfo = {
+        width: width,
+        height: height,
+        tileWidth: bestMeta.TileWidth !== undefined && bestMeta.TileWidth > 0 ? bestMeta.TileWidth : 10,
+        tileHeight: bestMeta.TileHeight !== undefined && bestMeta.TileHeight > 0 ? bestMeta.TileHeight : 10,
+        thumbnailCount: bestMeta.ThumbnailCount !== undefined ? bestMeta.ThumbnailCount : 0,
+        intervalMs: intervalMs,
+        tileUrlPrefix: `${base}/Videos/${encodeURIComponent(itemId)}/Trickplay/${bestWidth}/`,
+        tileQuery: `?mediaSourceId=${encodeURIComponent(bestMsId)}`
+      };
+      return info;
+    } catch (e) {
+      return undefined;
+    }
+  }
+
   private readonly itemFields: string = 'Fields=Overview,RuntimeTicks,ImageTags,BackdropImageTags,ProductionYear,' +
     'Genres,CommunityRating,SeriesId,SeriesName,ParentIndexNumber,IndexNumber,' +
     'Artists,AlbumArtist,Album,AlbumId,AlbumPrimaryImageTag,OfficialRating,Taglines,Studios' +
@@ -1325,10 +1413,12 @@ export class JellyfinProvider implements MediaProvider {
         versions.push(v);
       }
     }
-    // 媒体分段（片头/片尾等）：失败/为空时静默忽略
+    // 媒体分段（片头/片尾等）与 Trickplay 预览图：失败/未生成时静默忽略
     let segments: MediaSegment[] = [];
+    let trickplay: TrickplayInfo | undefined = undefined;
     if (!isAudioItem) {
       segments = await this.fetchSegments(source, base, item.id);
+      trickplay = await this.fetchTrickplay(source, base, item.id, mediaSourceId);
     }
     // 直连流通过 api_key 查询参数鉴权，无需额外请求头，AVPlayer 走标准 HTTP 渐进式播放路径
     const headers: Record<string, string> = {};
@@ -1370,6 +1460,9 @@ export class JellyfinProvider implements MediaProvider {
     }
     if (segments.length > 0) {
       res.segments = segments;
+    }
+    if (trickplay !== undefined) {
+      res.trickplay = trickplay;
     }
     if (versions.length > 0) {
       res.versions = versions;

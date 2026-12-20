@@ -10,7 +10,7 @@ import { http } from '@kit.NetworkKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { AppEnv } from './AppEnv';
-import { SourceConfig } from '../model/MediaModels';
+import { SourceConfig, SourceType } from '../model/MediaModels';
 
 const MAX_CONCURRENCY: number = 4;
 const MAX_IMAGE_BYTES: number = 12 * 1024 * 1024;
@@ -55,6 +55,14 @@ export class ArtworkCache {
 
   private static authHeaders(source: SourceConfig): Record<string, string> {
     const headers: Record<string, string> = {};
+    if (source.type === SourceType.JELLYFIN) {
+      // Jellyfin 12 的 Trickplay 雪碧图端点不接受 api_key 查询参数，需要 Authorization 头
+      if (source.token.length > 0) {
+        headers['Authorization'] =
+          `MediaBrowser Client="LumenPlayer", Device="HarmonyOS", DeviceId="${AppEnv.deviceId}", Version="0.2.0", Token="${source.token}"`;
+      }
+      return headers;
+    }
     if (source.username.length === 0) {
       return headers;
     }

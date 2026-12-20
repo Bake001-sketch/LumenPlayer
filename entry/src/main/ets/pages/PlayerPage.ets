@@ -10,6 +10,7 @@ import {
   SourceConfig,
   SourceType,
   SubtitleSource,
+  TrickplayInfo,
   formatDuration
 } from '../model/MediaModels';
 import { NativePlayer, PlayerListener, TrackInfo } from '../player/NativePlayer';
@@ -18,6 +19,7 @@ import { SystemBrightness, MediaVolume, hapticTap } from '../player/DeviceContro
 import { PipController } from '../player/PipController';
 import { PlayerProPrefs } from '../player/PlayerProPrefs';
 import { Ui } from '../common/UiTheme';
+import { ArtworkCache } from '../common/ArtworkCache';
 import {
   PlaybackSession,
   SessionCallbacks,
@@ -112,6 +114,9 @@ struct PlayerPage {
   @State previewAtStart: boolean = false;
   @State previewAtEnd: boolean = false;
   @State scrubPreviewMs: number = -1;
+  @State seekPreviewMs: number = -1;
+  @State trickplayInfo: TrickplayInfo | undefined = undefined;
+  @State trickplayTileReady: number = 0;
   @State coachPending: boolean = false;
   @State hudKind: string = ''; // brightness / volume / speed / skip
   @State hudValue: number = 0;
@@ -183,6 +188,10 @@ struct PlayerPage {
   private lastDragStep: number = -1;
   private dragging: boolean = false;
   private hideTimer: number = -1;
+  private previewFlashTimer: number = -1;
+  private trickplaySource: SourceConfig | undefined = undefined;
+  private trickplayTileUris: Map<string, string> = new Map<string, string>();
+  private trickplayLoading: Set<string> = new Set<string>();
   private lastReportMs: number = 0;
   private surfaceAttached: boolean = false;
   // 拇指手势状态
@@ -314,6 +323,8 @@ struct PlayerPage {
     const params = router.getParams() as PlayerParams;
     if (params && params.resource) {
       this.resource = params.resource;
+      this.trickplayInfo = params.resource.trickplay;
+      this.initTrickplay();
       this.audioMode = params.resource.isAudio === true;
       this.poster = params.poster ? params.poster : '';
       if (params.playlist && params.playlist.length > 0) {
@@ -372,6 +383,12 @@ struct PlayerPage {
       clearTimeout(this.hideTimer);
       this.hideTimer = -1;
     }
+    if (this.previewFlashTimer >= 0) {
+      clearTimeout(this.previewFlashTimer);
+      this.previewFlashTimer = -1;
+    }
+    this.trickplayTileUris.clear();
+    this.trickplayLoading.clear();
     if (this.singleTapTimer >= 0) {
       clearTimeout(this.singleTapTimer);
       this.singleTapTimer = -1;
@@ -1237,12 +1254,15 @@ struct PlayerPage {
       }
       this.player.seekTo(target);
       this.player.play();
+      this.flashSeekPreview(target);
       hapticTap(this.thumbSettings.haptics, 12);
       this.showControls();
       this.pushSessionState(true);
       return;
     }
+    const skipTarget = clampNum(this.currentMs + ms, 0, this.durationMs > 0 ? this.durationMs : this.currentMs + ms);
     this.player.seekBy(ms);
+    this.flashSeekPreview(skipTarget);
     hapticTap(this.thumbSettings.haptics, 12);
     this.showControls();
   }
@@ -1977,6 +1997,7 @@ struct PlayerPage {
       this.dragMinutesPerScreen, this.dragPrecision);
     this.previewActive = true;
     this.previewTargetMs = comp.targetMs;
+    this.ensureTrickplayTile(comp.targetMs);
     this.previewDeltaMs = comp.deltaMs;
     this.previewPrecision = comp.precision;
     this.previewAtStart = comp.atStart;
@@ -2043,6 +2064,7 @@ struct PlayerPage {
         this.player.seekTo(target);
         this.currentMs = target;
         this.sliderValue = target;
+        this.flashSeekPreview(target);
         this.pushSessionState(true);
         if (paused && wasPlaying) {
           this.player.play();
@@ -2078,9 +2100,14 @@ struct PlayerPage {
         this.clearSingleTapTimer();
         const forward = x >= this.rootW / 2;
         const secs = this.effectiveSkipSeconds();
-        this.player.seekBy(forward ? secs * 1000 : -secs * 1000);
+        const delta = forward ? secs * 1000 : -secs * 1000;
+        const skipTarget = clampNum(this.currentMs + delta, 0, this.durationMs > 0 ? this.durationMs : this.currentMs + delta);
+        this.player.seekBy(delta);
+        this.flashSeekPreview(skipTarget);
         hapticTap(this.thumbSettings.haptics, 12);
-        this.showTransientHud('skip', forward ? `+${secs} 秒` : `-${secs} 秒`, 0);
+        if (!this.hasTrickplay()) {
+          this.showTransientHud('skip', forward ? `+${secs} 秒` : `-${secs} 秒`, 0);
+        }
         this.resetHideIfVisible();
       } else {
         this.lastTapTime = now;
@@ -2100,16 +2127,20 @@ struct PlayerPage {
     if (this.status === 'completed') {
       this.cancelCompletionPlanning();
     }
+    this.clearPreviewFlash();
+    this.seekPreviewMs = -1;
     this.scrubWasPlaying = this.isPlaying();
     if (this.scrubWasPlaying) {
       this.player.pause();
     }
     this.scrubPreviewMs = this.currentMs;
+    this.ensureTrickplayTile(this.currentMs);
     this.cancelHide();
   }
 
   private onThumbScrub(ms: number): void {
     this.scrubPreviewMs = ms;
+    this.ensureTrickplayTile(ms);
   }
 
   private onThumbScrubEnd(ms: number): void {
@@ -2118,6 +2149,7 @@ struct PlayerPage {
     this.currentMs = target;
     this.sliderValue = target;
     this.scrubPreviewMs = -1;
+    this.flashSeekPreview(target);
     if (this.scrubWasPlaying) {
       this.scrubWasPlaying = false;
       this.player.play();
@@ -3010,10 +3042,298 @@ struct PlayerPage {
     .hitTestBehavior(HitTestMode.None)
   }
 
+  private hasTrickplay(): boolean {
+    const tp = this.trickplayInfo;
+    return tp !== undefined && tp.thumbnailCount > 0 && tp.intervalMs > 0 &&
+      tp.tileWidth > 0 && tp.tileHeight > 0 && tp.width > 0 && tp.height > 0 &&
+      tp.tileUrlPrefix.length > 0;
+  }
+
+  /** 初始化 Trickplay 数据源并预加载全部雪碧图（Jellyfin 12 需带 Authorization 头下载） */
+  private initTrickplay(): void {
+    this.trickplayTileUris.clear();
+    this.trickplayLoading.clear();
+    this.trickplaySource = undefined;
+    this.trickplayTileReady = 0;
+    if (!this.hasTrickplay()) {
+      return;
+    }
+    const sid = this.resource && this.resource.sourceId ? this.resource.sourceId : '';
+    if (sid.length === 0) {
+      return;
+    }
+    SourceManager.load().then((list: SourceConfig[]) => {
+      if (this.leaving || !this.hasTrickplay()) {
+        return;
+      }
+      let found: SourceConfig | undefined = undefined;
+      for (const s of list) {
+        if (s.id === sid) {
+          found = s;
+        }
+      }
+      this.trickplaySource = found;
+      if (found !== undefined) {
+        this.preloadTrickplayTiles(found);
+      }
+    });
+  }
+
+  private trickplayTileCount(): number {
+    const tp = this.trickplayInfo;
+    if (!tp || tp.thumbnailCount <= 0) {
+      return 0;
+    }
+    const perTile = Math.max(1, tp.tileWidth) * Math.max(1, tp.tileHeight);
+    return Math.ceil(tp.thumbnailCount / perTile);
+  }
+
+  private async preloadTrickplayTiles(src: SourceConfig): Promise<void> {
+    const total = this.trickplayTileCount();
+    for (let i = 0; i < total; i++) {
+      if (this.leaving || !this.hasTrickplay()) {
+        return;
+      }
+      const tp = this.trickplayInfo;
+      if (!tp) {
+        return;
+      }
+      const url = `${tp.tileUrlPrefix}${i}.jpg${tp.tileQuery}`;
+      if (this.trickplayTileUris.has(url)) {
+        continue;
+      }
+      if (this.trickplayLoading.has(url)) {
+        continue;
+      }
+      this.trickplayLoading.add(url);
+      const uri = await ArtworkCache.resolve(src, url);
+      this.trickplayLoading.delete(url);
+      if (this.leaving) {
+        return;
+      }
+      if (uri.length > 0) {
+        this.trickplayTileUris.set(url, uri);
+        this.trickplayTileReady++;
+      }
+    }
+  }
+
+  /** 按需加载当前时间对应的雪碧图（预加载未完成时立即触发） */
+  private ensureTrickplayTile(ms: number): void {
+    if (!this.hasTrickplay()) {
+      return;
+    }
+    const src = this.trickplaySource;
+    if (src === undefined) {
+      return;
+    }
+    const url = this.trickplayUrlAt(ms);
+    if (url.length === 0 || this.trickplayTileUris.has(url) || this.trickplayLoading.has(url)) {
+      return;
+    }
+    this.trickplayLoading.add(url);
+    ArtworkCache.resolve(src, url).then((uri: string) => {
+      this.trickplayLoading.delete(url);
+      if (this.leaving) {
+        return;
+      }
+      if (uri.length > 0) {
+        this.trickplayTileUris.set(url, uri);
+        this.trickplayTileReady++;
+      }
+    });
+  }
+
+  private trickplayUriAt(ms: number): string {
+    // 读取 tileReady 以建立状态依赖，雪碧图加载完成后刷新预览
+    const ready = this.trickplayTileReady;
+    if (ready < 0 || !this.hasTrickplay()) {
+      return '';
+    }
+    const url = this.trickplayUrlAt(ms);
+    const uri = this.trickplayTileUris.get(url);
+    return uri !== undefined ? uri : '';
+  }
+
+  private trickplayCellIndex(ms: number): number {
+    const tp = this.trickplayInfo;
+    if (!tp || tp.thumbnailCount <= 0 || tp.intervalMs <= 0) {
+      return 0;
+    }
+    const raw = Math.floor(Math.max(0, ms) / tp.intervalMs);
+    return Math.min(tp.thumbnailCount - 1, Math.max(0, raw));
+  }
+
+  private trickplayCol(ms: number): number {
+    const tp = this.trickplayInfo;
+    if (!tp || tp.tileWidth <= 0) {
+      return 0;
+    }
+    const perTile = tp.tileWidth * Math.max(1, tp.tileHeight);
+    return this.trickplayCellIndex(ms) % perTile % tp.tileWidth;
+  }
+
+  private trickplayRow(ms: number): number {
+    const tp = this.trickplayInfo;
+    if (!tp || tp.tileWidth <= 0) {
+      return 0;
+    }
+    const perTile = tp.tileWidth * Math.max(1, tp.tileHeight);
+    const cell = this.trickplayCellIndex(ms) % perTile;
+    return Math.floor(cell / tp.tileWidth);
+  }
+
+  private trickplayUrlAt(ms: number): string {
+    const tp = this.trickplayInfo;
+    if (!tp) {
+      return '';
+    }
+    const perTile = Math.max(1, tp.tileWidth) * Math.max(1, tp.tileHeight);
+    const tileIndex = Math.floor(this.trickplayCellIndex(ms) / perTile);
+    return `${tp.tileUrlPrefix}${tileIndex}.jpg${tp.tileQuery}`;
+  }
+
+  private tpDisplayW(): number {
+    const tp = this.trickplayInfo;
+    if (!tp || tp.width <= 0 || tp.height <= 0) {
+      return 160;
+    }
+    const ratio = tp.width / tp.height;
+    let w = 168;
+    let h = Math.round(w / ratio);
+    if (h > 96) {
+      h = 96;
+      w = Math.round(h * ratio);
+    }
+    return w;
+  }
+
+  private tpDisplayH(): number {
+    const tp = this.trickplayInfo;
+    if (!tp || tp.width <= 0 || tp.height <= 0) {
+      return 90;
+    }
+    const ratio = tp.width / tp.height;
+    let w = 168;
+    let h = Math.round(w / ratio);
+    if (h > 96) {
+      h = 96;
+      w = Math.round(h * ratio);
+    }
+    return h;
+  }
+
+  private tpSheetW(): number {
+    const tp = this.trickplayInfo;
+    return tp ? Math.max(1, tp.tileWidth) * this.tpDisplayW() : 0;
+  }
+
+  private tpSheetH(): number {
+    const tp = this.trickplayInfo;
+    return tp ? Math.max(1, tp.tileHeight) * this.tpDisplayH() : 0;
+  }
+
+  private tpOffsetX(ms: number): number {
+    return -this.trickplayCol(ms) * this.tpDisplayW();
+  }
+
+  private tpOffsetY(ms: number): number {
+    return -this.trickplayRow(ms) * this.tpDisplayH();
+  }
+
+  private previewBubbleW(): number {
+    return this.hasTrickplay() ? this.tpDisplayW() + 12 : 72;
+  }
+
+  private previewBubbleX(ms: number): number {
+    const bw = this.previewBubbleW();
+    if (this.isThumbMode()) {
+      return Math.max(8, (this.rootW - bw) / 2);
+    }
+    const trackLeft = 16 + 52;
+    const trackRight = this.rootW - 16 - 52;
+    const ratio = this.durationMs > 0 ? clampNum(ms / this.durationMs, 0, 1) : 0;
+    const cx = trackLeft + ratio * Math.max(1, trackRight - trackLeft);
+    return clampNum(cx - bw / 2, 8, Math.max(8, this.rootW - bw - 8));
+  }
+
+  private previewBubbleY(): number {
+    if (this.isThumbMode()) {
+      return Math.max(64, this.rootH - 246);
+    }
+    return Math.max(96, this.rootH - 268);
+  }
+
+  private clearPreviewFlash(): void {
+    if (this.previewFlashTimer >= 0) {
+      clearTimeout(this.previewFlashTimer);
+      this.previewFlashTimer = -1;
+    }
+  }
+
+  private flashSeekPreview(ms: number): void {
+    if (!this.hasTrickplay()) {
+      return;
+    }
+    this.seekPreviewMs = clampNum(ms, 0, this.durationMs > 0 ? this.durationMs : ms);
+    this.ensureTrickplayTile(this.seekPreviewMs);
+    this.clearPreviewFlash();
+    this.previewFlashTimer = setTimeout(() => {
+      this.previewFlashTimer = -1;
+      this.seekPreviewMs = -1;
+    }, 1500);
+  }
+
+  @Builder
+  TrickplayThumb(ms: number) {
+    Stack() {
+      if (this.trickplayUriAt(ms).length > 0) {
+        Image(this.trickplayUriAt(ms))
+          .width(this.tpSheetW())
+          .height(this.tpSheetH())
+          .objectFit(ImageFit.Fill)
+          .position({ x: this.tpOffsetX(ms), y: this.tpOffsetY(ms) })
+          .interpolation(ImageInterpolation.High)
+      }
+    }
+    .width(this.tpDisplayW())
+    .height(this.tpDisplayH())
+    .clip(true)
+    .backgroundColor('#22000000')
+    .borderRadius(8)
+  }
+
+  @Builder
+  SeekPreviewBubble(ms: number) {
+    Column() {
+      if (this.hasTrickplay()) {
+        this.TrickplayThumb(ms)
+      }
+      Text(formatClock(ms))
+        .fontSize(13)
+        .fontWeight(FontWeight.Bold)
+        .fontColor('#FFFFFF')
+        .margin({ top: this.hasTrickplay() ? 4 : 0 })
+    }
+    .width(this.previewBubbleW())
+    .padding({ left: 6, right: 6, top: 6, bottom: 6 })
+    .backgroundColor('#E6141A22')
+    .borderRadius(10)
+    .border({ width: 1, color: 'rgba(255,255,255,0.25)' })
+    .shadow({ radius: 10, color: '#66000000', offsetX: 0, offsetY: 3 })
+    .alignItems(HorizontalAlign.Center)
+    .position({ x: this.previewBubbleX(ms), y: this.previewBubbleY() })
+    .hitTestBehavior(HitTestMode.None)
+  }
+
   @Builder
   SeekBubbleOverlay() {
     Column() {
+      if (this.hasTrickplay()) {
+        this.TrickplayThumb(this.previewTargetMs)
+      }
       Text(formatClock(this.previewTargetMs))
+        .margin({ top: this.hasTrickplay() ? 4 : 0 })
         .fontSize(20)
         .fontWeight(FontWeight.Bold)
         .fontColor('#FFFFFF')
@@ -3624,16 +3944,26 @@ struct PlayerPage {
                   this.sliderValue = value;
                   if (mode === SliderChangeMode.Begin) {
                     this.dragging = true;
+                    this.clearPreviewFlash();
+                    this.seekPreviewMs = value;
+                    this.ensureTrickplayTile(value);
                     if (this.status === 'completed') {
                       this.cancelCompletionPlanning();
                     }
+                  } else if (mode === SliderChangeMode.Moving) {
+                    if (this.dragging) {
+                      this.seekPreviewMs = value;
+                      this.ensureTrickplayTile(value);
+                    }
                   } else if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
                     this.dragging = false;
+                    this.seekPreviewMs = -1;
                     if (this.status === 'completed') {
                       this.cancelCompletionPlanning();
                     }
                     this.player.seekTo(value);
                     this.currentMs = value;
+                    this.flashSeekPreview(value);
                     this.pushSessionState(true);
                     this.showControls();
                   }
@@ -3829,6 +4159,15 @@ struct PlayerPage {
       // 横滑 seek 预览气泡
       if (this.previewActive && this.rootW > 48) {
         this.SeekBubbleOverlay()
+      }
+
+      // 进度条拖动 / 快进快退 / 拇指进度条拖动预览
+      if (this.rootW > 48 && !this.previewActive) {
+        if (this.seekPreviewMs >= 0) {
+          this.SeekPreviewBubble(this.seekPreviewMs)
+        } else if (this.scrubPreviewMs >= 0 && this.hasTrickplay()) {
+          this.SeekPreviewBubble(this.scrubPreviewMs)
+        }
       }
 
       // 媒体分段跳过按钮：控件隐藏时也保留，右下方悬浮；面板/设置/锁定时隐藏
