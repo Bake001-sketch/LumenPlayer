@@ -17,11 +17,12 @@
 
 - 基于 `@kit.MediaKit` AVPlayer + `XComponent` Surface 自绘控件，不再使用 `Video` 组件
 - 无自定义请求头时走 `avPlayer.url`；需要请求头（WebDAV Basic 等）时通过 `createMediaSourceWithUrl(url, headers)` + `setMediaSource` 注入
-- 播放/暂停、±10s 快进快退、进度条拖动、自动隐藏控件、缓冲/错误提示与重试
+- 播放/暂停、±10s 快进快退、进度条拖动、自动隐藏控件、缓冲/错误提示与重试；全屏安全区适配，控件不遮挡状态栏
+- **画面比例**：默认「适应屏幕」保持原始比例完整显示（AVPlayer `VIDEO_SCALE_TYPE_SCALED_ASPECT`，不再默认拉伸铺满）；播放页底部「画面」一键切换 适应 / 铺满（等比裁剪）/ 拉伸，更多面板显示源分辨率并提供三选项，选择持久化（`PlayerProPrefs`）
 - 倍速（0.5x ~ 3x）、音轨切换、内嵌字幕切换（`getTrackDescription` / `getCurrentTrack` / `selectTrack` / `deselectTrack`）
 - 续播（`startPositionMs`）与进度回传（Jellyfin `PlayingItems/.../Progress`，每 5 秒 / 暂停 / 退出 / 播完时上报）
 - 能力声明 `orientation: auto_rotation`，支持横竖屏；`network_config.json` 允许局域网明文 HTTP
-- **11 种横屏拇指控制布局**：`关闭 / 角落按钮 / 底部居中 / 侧边轨道 / 悬浮条 / 手势拖动 / 半宽进度条 / 拇指弧 / 边弧进度条 / 双击分区 / 抖音式进度条`，播放页「布局」面板可实时切换并持久化；支持持机手镜像、双击半屏跳转、水平拖动调进度（精密模式）、竖直拖动亮度/音量 HUD、长按 2x 倍速、锁定（见 `common/SettingsStore.ets`、`player/ThumbMath.ets`、`player/ThumbControls.ets`）
+- **11 种横屏拇指控制布局**：`关闭 / 角落按钮 / 底部居中 / 侧边轨道 / 悬浮条 / 手势拖动 / 半宽进度条 / 拇指弧 / 边弧进度条 / 双击分区 / 抖音式进度条`，播放页「控件」面板可实时切换并持久化；支持持机手镜像、双击半屏跳转、水平拖动调进度（精密模式）、竖直拖动亮度/音量 HUD、长按 2x 倍速、锁定（见 `common/SettingsStore.ets`、`player/ThumbMath.ets`、`player/ThumbControls.ets`）
 - **系统能力**：真实窗口亮度、系统媒体音量、触感震动、后台播放（`audioPlayback` 连续任务 + AVSession 媒体会话/控制中心）、音频焦点与耳机拔出暂停、播完卡片与 5 秒倒计时自动下一集、音频流独立播放舞台（见 `player/DeviceControls.ets`、`player/PlaybackSession.ets`、`player/NextEpisode.ets`）
 - **音乐播放与队列**：Jellyfin「最近音乐」、音乐库/专辑/艺人目录头部「播放全部 / 随机播放」、音频列表队列；音频舞台显示封面/歌名/艺术家·专辑/队列序号；上一首/下一首、随机播放、循环（关/列表/单曲）、播完 5 秒倒计时自动下一首；AVSession 切歌回调（见 `player/PlayQueue.ets`）
 - **离线下载与播放**：详情页「下载到离线」与列表长按下载，流式下载 + 进度/取消/重试/删除、并发 2、离线页管理（占用空间/状态）；海报与外挂字幕一并离线；播放优先命中本地离线文件，失败/中断条目可重试（见 `datasource/offline/OfflineStore.ets`、`OfflineManager.ets`、`pages/OfflinePage.ets`）

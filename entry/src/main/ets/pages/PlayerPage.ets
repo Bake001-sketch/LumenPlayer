@@ -142,6 +142,10 @@ struct PlayerPage {
   @State versionBusy: boolean = false;
   // 画中画
   @State pipActive: boolean = false;
+  // 画面缩放模式：fit（适应）/ fill（铺满裁剪）/ stretch（拉伸）
+  @State videoScaleMode: string = 'fit';
+  @State videoWidth: number = 0;
+  @State videoHeight: number = 0;
 
   private xController: XComponentController = new XComponentController();
   private pip: PipController = new PipController();
@@ -265,7 +269,8 @@ struct PlayerPage {
       this.tracks = tracks;
     },
     onVideoSizeChange: (width: number, height: number): void => {
-      // 保持 XComponent 填充，由 objectFit 逻辑决定
+      this.videoWidth = width;
+      this.videoHeight = height;
     },
     onSubtitleText: (text: string): void => {
       this.subtitleText = text;
@@ -287,6 +292,8 @@ struct PlayerPage {
     this.thumbSettings = SettingsStore.load();
     this.refreshCoachPending();
     this.autoSkipSegments = PlayerProPrefs.loadAutoSkipSegments();
+    this.videoScaleMode = PlayerProPrefs.loadVideoScaleMode();
+    this.player.setScaleMode(this.videoScaleMode);
     this.pip.onActiveChange = (active: boolean): void => {
       if (!this.leaving) {
         this.pipActive = active;
@@ -2118,6 +2125,9 @@ struct PlayerPage {
     if (this.panel === 6) {
       return '播放版本';
     }
+    if (this.panel === 7) {
+      return '画面比例';
+    }
     return '更多';
   }
 
@@ -2128,6 +2138,35 @@ struct PlayerPage {
     this.panel = 0;
     this.settingsOpen = true;
     this.cancelHide();
+  }
+
+  private videoScaleLabel(): string {
+    if (this.videoScaleMode === 'fill') {
+      return '铺满';
+    }
+    if (this.videoScaleMode === 'stretch') {
+      return '拉伸';
+    }
+    return '适应';
+  }
+
+  private setVideoScale(mode: string): void {
+    const next = mode === 'fill' || mode === 'stretch' ? mode : 'fit';
+    this.videoScaleMode = next;
+    this.player.setScaleMode(next);
+    PlayerProPrefs.saveVideoScaleMode(next);
+    promptAction.showToast({ message: `画面比例：${this.videoScaleLabel()}`, duration: 1200 });
+    this.showControls();
+  }
+
+  private cycleVideoScale(): void {
+    let next = 'fit';
+    if (this.videoScaleMode === 'fit') {
+      next = 'fill';
+    } else if (this.videoScaleMode === 'fill') {
+      next = 'stretch';
+    }
+    this.setVideoScale(next);
   }
 
   private audioTracks(): TrackInfo[] {
@@ -2192,6 +2231,35 @@ struct PlayerPage {
       return '准备中…';
     }
     return '';
+  }
+
+  @Builder
+  ScaleOption(mode: string, label: string, desc: string) {
+    Row() {
+      Column() {
+        Text(label)
+          .fontSize(14)
+          .fontWeight(this.videoScaleMode === mode ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.videoScaleMode === mode ? Ui.ACCENT : Ui.TEXT)
+        Text(desc)
+          .fontSize(11)
+          .fontColor(Ui.TEXT_MUTED)
+          .margin({ top: 2 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      if (this.videoScaleMode === mode) {
+        Text('●')
+          .fontSize(12)
+          .fontColor(Ui.ACCENT)
+      }
+    }
+    .width('100%')
+    .padding({ top: 9, bottom: 9 })
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.setVideoScale(mode);
+    })
   }
 
   @Builder
@@ -2350,6 +2418,22 @@ struct PlayerPage {
         .width('100%')
         .margin({ top: 6 })
         .alignItems(VerticalAlign.Center)
+      } else if (this.panel === 7) {
+        Row() {
+          Text('画面比例').fontSize(14).fontColor(Ui.TEXT_MUTED)
+          Blank()
+          if (this.videoWidth > 0 && this.videoHeight > 0) {
+            Text(`${this.videoWidth} × ${this.videoHeight}`)
+              .fontSize(12)
+              .fontColor(Ui.TEXT_FAINT)
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .margin({ bottom: 4 })
+        this.ScaleOption('fit', '适应屏幕', '保持原始比例，完整显示画面（推荐）')
+        this.ScaleOption('fill', '铺满屏幕', '保持比例，裁剪超出屏幕的边缘')
+        this.ScaleOption('stretch', '拉伸铺满', '强制填满屏幕，画面可能变形')
       } else if (this.panel === 6) {
         Row() {
           Text(`版本（共 ${this.versions.length} 个）`).fontSize(14).fontColor(Ui.TEXT_MUTED)
@@ -2416,6 +2500,17 @@ struct PlayerPage {
             this.panel = 3;
             this.showControls();
           })
+        if (!this.audioMode) {
+          Text(`画面比例（当前 ${this.videoScaleLabel()}）`)
+            .fontSize(14)
+            .fontColor(Ui.TEXT)
+            .width('100%')
+            .padding({ top: 9, bottom: 9 })
+            .onClick(() => {
+              this.panel = 7;
+              this.showControls();
+            })
+        }
         Text(`横屏布局：${layoutOptionName(this.thumbSettings.layout)}`)
           .fontSize(14)
           .fontColor('#4CC4FF')
@@ -2508,7 +2603,7 @@ struct PlayerPage {
 
       Scroll() {
         Column() {
-          Text('布局').fontSize(13).fontColor('#8B949E').width('100%').margin({ top: 2, bottom: 4 })
+          Text('控件').fontSize(13).fontColor('#8B949E').width('100%').margin({ top: 2, bottom: 4 })
           ForEach(THUMB_LAYOUT_OPTIONS, (opt: ThumbLayoutOption) => {
             Row() {
               Column() {
@@ -2801,7 +2896,7 @@ struct PlayerPage {
             this.enterPip();
           })
       }
-      Text('布局')
+      Text('控件')
         .fontSize(13)
         .fontColor('#FFFFFF')
         .padding({ left: 10, right: 10, top: 6, bottom: 6 })
@@ -2810,8 +2905,8 @@ struct PlayerPage {
         .onClick(() => {
           this.openSettingsPanel();
         })
-      Text('🔒')
-        .fontSize(14)
+      Text('锁')
+        .fontSize(12)
         .fontColor('#FFFFFF')
         .padding({ left: 9, right: 9, top: 6, bottom: 6 })
         .backgroundColor('#33FFFFFF')
@@ -2822,8 +2917,8 @@ struct PlayerPage {
         })
     }
     .width('100%')
-    .height(56)
-    .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+    .height(88)
+    .padding({ left: 16, right: 16, top: 34, bottom: 4 })
     .alignItems(VerticalAlign.Center)
     .position({ x: 0, y: 0 })
     .linearGradient({
@@ -3384,7 +3479,7 @@ struct PlayerPage {
                   this.enterPip();
                 })
             }
-            Text('布局')
+            Text('控件')
               .fontColor('#FFFFFF')
               .fontSize(13)
               .padding({ left: 10, right: 10, top: 6, bottom: 6 })
@@ -3395,7 +3490,7 @@ struct PlayerPage {
               })
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+          .padding({ left: 16, right: 16, top: 42, bottom: 8 })
           .alignItems(VerticalAlign.Center)
           .linearGradient({
             direction: GradientDirection.Bottom,
@@ -3414,37 +3509,62 @@ struct PlayerPage {
               this.AudioControlsRow()
             } else {
               Row() {
-                Text('« 10s')
-                  .fontSize(14)
-                  .fontColor('#FFFFFF')
-                  .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-                  .backgroundColor('#66000000')
-                  .borderRadius(20)
-                  .onClick(() => {
-                    this.skip(-10000);
-                  })
-                Text(this.isPlaying() ? '⏸' : '▶')
-                  .fontSize(30)
-                  .fontColor('#FFFFFF')
-                  .width(72)
-                  .height(72)
-                  .textAlign(TextAlign.Center)
-                  .backgroundColor('#88000000')
-                  .borderRadius(36)
-                  .margin({ left: 22, right: 22 })
-                  .onClick(() => {
-                    this.togglePlay();
-                    this.showControls();
-                  })
-                Text('10s »')
-                  .fontSize(14)
-                  .fontColor('#FFFFFF')
-                  .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-                  .backgroundColor('#66000000')
-                  .borderRadius(20)
-                  .onClick(() => {
-                    this.skip(10000);
-                  })
+                Stack() {
+                  Text('−10s')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor('#FFFFFF')
+                }
+                .height(44)
+                .padding({ left: 16, right: 16 })
+                .backgroundColor('#66000000')
+                .borderRadius(22)
+                .onClick(() => {
+                  this.skip(-10000);
+                })
+                Stack() {
+                  if (this.isPlaying()) {
+                    Row({ space: 6 }) {
+                      Column()
+                        .width(5)
+                        .height(24)
+                        .backgroundColor('#FFFFFF')
+                        .borderRadius(2)
+                      Column()
+                        .width(5)
+                        .height(24)
+                        .backgroundColor('#FFFFFF')
+                        .borderRadius(2)
+                    }
+                  } else {
+                    Text('▸')
+                      .fontSize(30)
+                      .fontColor('#FFFFFF')
+                      .margin({ left: 4 })
+                  }
+                }
+                .width(72)
+                .height(72)
+                .borderRadius(36)
+                .backgroundColor('#88000000')
+                .margin({ left: 22, right: 22 })
+                .onClick(() => {
+                  this.togglePlay();
+                  this.showControls();
+                })
+                Stack() {
+                  Text('+10s')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor('#FFFFFF')
+                }
+                .height(44)
+                .padding({ left: 16, right: 16 })
+                .backgroundColor('#66000000')
+                .borderRadius(22)
+                .onClick(() => {
+                  this.skip(10000);
+                })
               }
               .justifyContent(FlexAlign.Center)
             }
@@ -3496,34 +3616,54 @@ struct PlayerPage {
             .width('100%')
             .padding({ left: 16, right: 16 })
 
-            Row() {
+            Row({ space: 6 }) {
               Text(`倍速 ${this.speed}x`)
-                .fontSize(13)
-                .fontColor(this.panel === 1 ? '#4CC4FF' : '#E6EDF3')
+                .fontSize(12)
+                .fontColor(this.panel === 1 ? Ui.ON_ACCENT : '#E6EDF3')
+                .backgroundColor(this.panel === 1 ? Ui.ACCENT : '#26FFFFFF')
+                .borderRadius(14)
+                .padding({ left: 8, right: 8, top: 6, bottom: 6 })
                 .onClick(() => {
                   this.panel = this.panel === 1 ? 0 : 1;
                   this.showControls();
                 })
-              Text(`音轨${this.audioTracks().length > 1 ? ` (${this.audioTracks().length})` : ''}`)
-                .fontSize(13)
-                .fontColor(this.panel === 2 ? '#4CC4FF' : '#E6EDF3')
-                .margin({ left: 18 })
+              if (!this.audioMode) {
+                Text(`画面·${this.videoScaleLabel()}`)
+                  .fontSize(12)
+                  .fontColor(this.panel === 7 ? Ui.ON_ACCENT : '#E6EDF3')
+                  .backgroundColor(this.panel === 7 ? Ui.ACCENT : '#26FFFFFF')
+                  .borderRadius(14)
+                  .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+                  .onClick(() => {
+                    this.cycleVideoScale();
+                  })
+              }
+              Text(`音轨${this.audioTracks().length > 1 ? ` ${this.audioTracks().length}` : ''}`)
+                .fontSize(12)
+                .fontColor(this.panel === 2 ? Ui.ON_ACCENT : '#E6EDF3')
+                .backgroundColor(this.panel === 2 ? Ui.ACCENT : '#26FFFFFF')
+                .borderRadius(14)
+                .padding({ left: 8, right: 8, top: 6, bottom: 6 })
                 .onClick(() => {
                   this.panel = this.panel === 2 ? 0 : 2;
                   this.showControls();
                 })
-              Text(`字幕${this.subtitleCount() > 0 ? ` (${this.subtitleCount()})` : ''}`)
-                .fontSize(13)
-                .fontColor(this.panel === 3 ? '#4CC4FF' : '#E6EDF3')
-                .margin({ left: 18 })
+              Text(`字幕${this.subtitleCount() > 0 ? ` ${this.subtitleCount()}` : ''}`)
+                .fontSize(12)
+                .fontColor(this.panel === 3 ? Ui.ON_ACCENT : '#E6EDF3')
+                .backgroundColor(this.panel === 3 ? Ui.ACCENT : '#26FFFFFF')
+                .borderRadius(14)
+                .padding({ left: 8, right: 8, top: 6, bottom: 6 })
                 .onClick(() => {
                   this.panel = this.panel === 3 ? 0 : 3;
                   this.showControls();
                 })
               Text('音量')
-                .fontSize(13)
-                .fontColor(this.panel === 4 ? Ui.ACCENT : '#E6EDF3')
-                .margin({ left: 18 })
+                .fontSize(12)
+                .fontColor(this.panel === 4 ? Ui.ON_ACCENT : '#E6EDF3')
+                .backgroundColor(this.panel === 4 ? Ui.ACCENT : '#26FFFFFF')
+                .borderRadius(14)
+                .padding({ left: 8, right: 8, top: 6, bottom: 6 })
                 .onClick(() => {
                   if (this.panel === 4) {
                     this.panel = 0;
@@ -3533,9 +3673,11 @@ struct PlayerPage {
                   }
                 })
               Text('更多')
-                .fontSize(13)
-                .fontColor(this.panel === 5 || this.panel === 6 ? Ui.ACCENT : '#E6EDF3')
-                .margin({ left: 18 })
+                .fontSize(12)
+                .fontColor(this.panel === 5 || this.panel === 6 ? Ui.ON_ACCENT : '#E6EDF3')
+                .backgroundColor(this.panel === 5 || this.panel === 6 ? Ui.ACCENT : '#26FFFFFF')
+                .borderRadius(14)
+                .padding({ left: 8, right: 8, top: 6, bottom: 6 })
                 .onClick(() => {
                   if (this.panel === 5 || this.panel === 6) {
                     this.panel = 0;
@@ -3544,13 +3686,10 @@ struct PlayerPage {
                     this.openMorePanel();
                   }
                 })
-              Blank()
-              Text(this.resource && this.resource.kind === 'local' ? '本地文件' : '网络流')
-                .fontSize(12)
-                .fontColor('#8B949E')
             }
             .width('100%')
-            .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+            .padding({ left: 12, right: 12, top: 10, bottom: 14 })
+            .alignItems(VerticalAlign.Center)
           }
           .width('100%')
           .linearGradient({

@@ -67,6 +67,8 @@ export class NativePlayer {
   private released: boolean = false;
   private tracks: TrackInfo[] = [];
   private currentSpeed: number = 1;
+  /** 画面缩放模式：fit（保持比例完整显示，默认）/ fill（保持比例铺满裁剪）/ stretch（拉伸填满） */
+  private scaleMode: string = 'fit';
   // 外挂字幕状态
   private externalSubtitles: SubtitleSource[] = [];
   /** 每个外挂字幕解析后的本地可读路径（原始本地路径或缓存路径） */
@@ -363,6 +365,7 @@ export class NativePlayer {
       if (this.currentSpeed !== 1) {
         this.applySpeed(this.currentSpeed);
       }
+      this.applyScaleMode();
       p.play().catch(() => {
       });
       this.refreshTracks();
@@ -500,6 +503,34 @@ export class NativePlayer {
 
   setSpeed(speed: number): void {
     this.applySpeed(speed);
+  }
+
+  /** 设置画面缩放模式；AVPlayer 仅在 prepared/playing/paused/completed 状态可写，未就绪时先记住并在 prepared 应用 */
+  setScaleMode(mode: string): void {
+    this.scaleMode = mode === 'fill' || mode === 'stretch' ? mode : 'fit';
+    this.applyScaleMode();
+  }
+
+  private applyScaleMode(): void {
+    const p = this.avPlayer;
+    if (!p || this.released) {
+      return;
+    }
+    if (this.state !== 'prepared' && this.state !== 'playing' && this.state !== 'paused'
+      && this.state !== 'completed') {
+      return;
+    }
+    let scale = media.VideoScaleType.VIDEO_SCALE_TYPE_SCALED_ASPECT;
+    if (this.scaleMode === 'fill') {
+      scale = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT_CROP;
+    } else if (this.scaleMode === 'stretch') {
+      scale = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT;
+    }
+    try {
+      p.videoScaleType = scale;
+    } catch (e) {
+      // 部分旧版本/流不支持动态切换缩放模式，保持当前模式
+    }
   }
 
   // ==================== 外挂字幕 ====================
