@@ -2,7 +2,7 @@ import { router, promptAction } from '@kit.ArkUI';
 import { picker, fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { AppEnv } from '../common/AppEnv';
-import { LibraryKind, LibraryRef, LibraryStore } from '../common/LibraryStore';
+import { BrowseTarget, LibraryKind, LibraryScope, LibraryStore } from '../common/LibraryStore';
 import { Ui } from '../common/UiTheme';
 import { ThemePrefs } from '../common/ThemePrefs';
 import {
@@ -43,7 +43,7 @@ interface Crumb {
 @Component
 struct LibraryHomePage {
   @State sources: SourceConfig[] = [];
-  @State libraries: LibraryRef[] = [];
+  @State libraries: BrowseTarget[] = [];
   @State activeLibId: string = '';
   @State accent: string = Ui.ACCENT;
   @State onAccent: string = Ui.ON_ACCENT;
@@ -116,8 +116,8 @@ struct LibraryHomePage {
     }
   }
 
-  private activeLibrary(): LibraryRef | undefined {
-    return LibraryStore.findLibrary(this.libraries, this.activeLibId);
+  private activeLibrary(): BrowseTarget | undefined {
+    return LibraryStore.findTarget(this.libraries, this.activeLibId);
   }
 
   private sourceById(id: string): SourceConfig | undefined {
@@ -139,9 +139,9 @@ struct LibraryHomePage {
     return lib ? lib.sourceId : '';
   }
 
-  private isHomeLibrary(): boolean {
+  private isSourceHome(): boolean {
     const lib = this.activeLibrary();
-    return lib !== undefined && lib.path === 'home';
+    return lib !== undefined && lib.scope === LibraryScope.HOME;
   }
 
   private isLocalLibrary(): boolean {
@@ -162,13 +162,13 @@ struct LibraryHomePage {
 
   private async init(): Promise<void> {
     this.loading = true;
-    this.loadingText = '正在加载媒体库…';
+    this.loadingText = '正在加载内容…';
     try {
       const list = await SourceManager.load();
       this.sources = list.slice();
-      let libs = await LibraryStore.loadCachedLibraries(this.sources);
+      let libs = await LibraryStore.loadCachedTargets(this.sources);
       if (libs.length === 0) {
-        libs = await LibraryStore.discoverLibraries(this.sources);
+        libs = await LibraryStore.discoverTargets(this.sources);
       } else {
         this.refreshLibrariesSilently(this.sources, libs);
       }
@@ -184,27 +184,27 @@ struct LibraryHomePage {
     }
   }
 
-  private chooseStartupLibrary(libs: LibraryRef[]): void {
+  private chooseStartupLibrary(libs: BrowseTarget[]): void {
     if (libs.length === 0) {
       this.activeLibId = '';
       return;
     }
     const lastId = LibraryStore.loadLastId();
-    let chosen = LibraryStore.findLibrary(libs, lastId);
+    let chosen = LibraryStore.findTarget(libs, lastId);
     if (!chosen) {
       chosen = libs[0];
     }
     this.activeLibId = chosen.id;
   }
 
-  private async refreshLibrariesSilently(sources: SourceConfig[], cached: LibraryRef[]): Promise<void> {
+  private async refreshLibrariesSilently(sources: SourceConfig[], cached: BrowseTarget[]): Promise<void> {
     try {
-      const fresh = await LibraryStore.discoverLibraries(sources, cached);
+      const fresh = await LibraryStore.discoverTargets(sources, cached);
       if (fresh.length === 0) {
         return;
       }
       this.libraries = fresh;
-      if (LibraryStore.findLibrary(fresh, this.activeLibId) === undefined) {
+      if (LibraryStore.findTarget(fresh, this.activeLibId) === undefined) {
         this.chooseStartupLibrary(fresh);
         await this.loadActiveLibrary();
       }
@@ -218,7 +218,7 @@ struct LibraryHomePage {
     try {
       const list = await SourceManager.load();
       this.sources = list.slice();
-      const libs = await LibraryStore.discoverLibraries(this.sources, this.libraries);
+      const libs = await LibraryStore.discoverTargets(this.sources, this.libraries);
       this.libraries = libs;
       this.chooseStartupLibrary(libs);
       await this.loadActiveLibrary();
@@ -241,7 +241,7 @@ struct LibraryHomePage {
     await this.loadActiveLibrary();
   }
 
-  private async switchLibrary(lib: LibraryRef): Promise<void> {
+  private async switchLibrary(lib: BrowseTarget): Promise<void> {
     this.showSwitcher = false;
     this.showSearch = false;
     this.activeLibId = lib.id;
@@ -278,7 +278,7 @@ struct LibraryHomePage {
     this.libraryLoading = true;
     const seq = ++this.loadSeq;
     try {
-      if (lib.path === 'home' && src.type === SourceType.JELLYFIN) {
+      if (lib.scope === LibraryScope.HOME && src.type === SourceType.JELLYFIN) {
         await this.loadJellyfinHome(src, seq);
       } else if (src.type === SourceType.WEBDAV && lib.path.startsWith('lib:')) {
         await this.loadWebDavLibrary(src, lib, seq);
@@ -339,7 +339,7 @@ struct LibraryHomePage {
     this.homeAudio = audio;
   }
 
-  private async loadWebDavLibrary(src: SourceConfig, lib: LibraryRef, seq: number): Promise<void> {
+  private async loadWebDavLibrary(src: SourceConfig, lib: BrowseTarget, seq: number): Promise<void> {
     const provider = SourceManager.provider(src.type);
     let recent: MediaItem[] = [];
     try {
@@ -442,7 +442,7 @@ struct LibraryHomePage {
 
   private buildAudioParams(item: MediaItem, res: PlaybackResource): PlayerParams {
     let pool: MediaItem[] = [];
-    if (this.isHomeLibrary()) {
+    if (this.isSourceHome()) {
       pool = this.homeAudio;
     } else {
       pool = this.audioItemsOf(this.items);
@@ -841,7 +841,7 @@ struct LibraryHomePage {
     if (!lib) {
       return undefined;
     }
-    if (lib.path === 'home') {
+    if (lib.scope === LibraryScope.HOME) {
       if (this.homeResume.length > 0) {
         return this.homeResume[0];
       }
@@ -899,7 +899,7 @@ struct LibraryHomePage {
     if (!lib) {
       return '';
     }
-    if (lib.path === 'home') {
+    if (lib.scope === LibraryScope.HOME) {
       for (const r of this.homeResume) {
         if (this.sameItem(r, item)) {
           return '继续观看';
@@ -987,7 +987,7 @@ struct LibraryHomePage {
 
   private showEmptyGeneric(): boolean {
     return this.depth === 0 && !this.libraryLoading && this.errorText.length === 0 &&
-      this.items.length === 0 && !this.isHomeLibrary() && !this.showEmptyLocal();
+      this.items.length === 0 && !this.isSourceHome() && !this.showEmptyLocal();
   }
 
   private columnCount(): number {
@@ -1011,40 +1011,84 @@ struct LibraryHomePage {
     return Math.round(this.cardWidth() * 1.5);
   }
 
+  private sourceTypeText(src: SourceConfig): string {
+    if (src.type === SourceType.LOCAL) {
+      return '本机';
+    }
+    if (src.type === SourceType.WEBDAV) {
+      return 'WebDAV';
+    }
+    if (src.type === SourceType.JELLYFIN) {
+      return 'Jellyfin';
+    }
+    if (src.type === SourceType.SMB) {
+      return 'SMB';
+    }
+    return src.type;
+  }
+
+  private sourceDisplayName(src: SourceConfig): string {
+    const name = src.name.trim();
+    if (name.length > 0) {
+      return name;
+    }
+    if (src.type === SourceType.LOCAL) {
+      return '本机存储';
+    }
+    return this.sourceTypeText(src);
+  }
+
   private sourceLabel(sourceId: string): string {
     const s = this.sourceById(sourceId);
     if (!s) {
       return '';
     }
-    if (s.type === SourceType.LOCAL) {
-      return '本机';
-    }
-    if (s.type === SourceType.WEBDAV) {
-      return 'WebDAV';
-    }
-    if (s.type === SourceType.JELLYFIN) {
-      return 'Jellyfin';
-    }
-    if (s.type === SourceType.SMB) {
-      return 'SMB';
-    }
-    return s.type;
+    return this.sourceTypeText(s);
   }
 
-  private librarySubtitle(lib: LibraryRef): string {
+  private targetTitle(lib: BrowseTarget): string {
+    if (lib.scope === LibraryScope.HOME) {
+      return '首页（推荐）';
+    }
+    return lib.name;
+  }
+
+  private switcherSources(): SourceConfig[] {
+    const out: SourceConfig[] = [];
+    for (const s of this.sources) {
+      for (const lib of this.libraries) {
+        if (lib.sourceId === s.id) {
+          out.push(s);
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  private targetsForSource(sourceId: string): BrowseTarget[] {
+    const out: BrowseTarget[] = [];
+    for (const lib of this.libraries) {
+      if (lib.sourceId === sourceId) {
+        out.push(lib);
+      }
+    }
+    return out;
+  }
+
+  private librarySubtitle(lib: BrowseTarget): string {
     const src = this.sourceById(lib.sourceId);
-    if (!src) {
-      return this.sourceLabel(lib.sourceId);
+    const sourceName = src ? this.sourceDisplayName(src) : this.sourceLabel(lib.sourceId);
+    if (lib.scope === LibraryScope.HOME) {
+      return `${sourceName} · 首页（聚合）`;
     }
-    const kindLabel = lib.kind === LibraryKind.MUSIC ? '音乐'
-      : (lib.kind === LibraryKind.PHOTOS ? '照片'
-        : (lib.kind === LibraryKind.BOOKS ? '书籍'
-          : (lib.kind === LibraryKind.HOME ? '推荐首页' : '媒体库')));
-    if (src.type === SourceType.LOCAL) {
-      return `${this.sourceLabel(lib.sourceId)} · ${kindLabel}`;
+    if (lib.scope === LibraryScope.FOLDER) {
+      return `${sourceName} · 目录`;
     }
-    const name = src.name.trim().length > 0 ? src.name.trim() : this.sourceLabel(lib.sourceId);
-    return `${name} · ${kindLabel}`;
+    if (src && src.type === SourceType.LOCAL) {
+      return `${sourceName} · 本地媒体`;
+    }
+    return `${sourceName} · 媒体库`;
   }
 
   // ==================== UI：Hero 与货架 ====================
@@ -1449,7 +1493,7 @@ struct LibraryHomePage {
   HomeContent() {
     Scroll() {
       Column() {
-        if (this.isHomeLibrary()) {
+        if (this.isSourceHome()) {
           if (this.homeResume.length === 0 && this.homeNextUp.length === 0 &&
             this.homeLatest.length === 0 && this.homeAudio.length === 0) {
             Column() {
@@ -1457,7 +1501,7 @@ struct LibraryHomePage {
                 .fontSize(20)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Ui.TEXT)
-              Text('这个媒体库里还没有可展示的影片或音乐')
+              Text('这里还没有可展示的影片或音乐')
                 .fontSize(13)
                 .fontColor(Ui.TEXT_MUTED)
                 .margin({ top: 8 })
@@ -1532,7 +1576,7 @@ struct LibraryHomePage {
               .fontSize(20)
               .fontWeight(FontWeight.Medium)
               .fontColor(Ui.TEXT)
-            Text('这个媒体库里还没有可展示的内容')
+            Text('这里还没有可展示的内容')
               .fontSize(13)
               .fontColor(Ui.TEXT_MUTED)
               .margin({ top: 8 })
@@ -1701,7 +1745,7 @@ struct LibraryHomePage {
           this.closeSearch();
         })
 
-        TextInput({ placeholder: '搜索当前媒体库', text: this.searchText })
+        TextInput({ placeholder: '搜索当前内容', text: this.searchText })
           .fontSize(15)
           .fontColor(Ui.TEXT)
           .placeholderColor(Ui.TEXT_FAINT)
@@ -1793,7 +1837,7 @@ struct LibraryHomePage {
         })
       Column() {
         Row() {
-          Text('媒体库')
+          Text('来源与媒体库')
             .fontSize(19)
             .fontWeight(FontWeight.Bold)
             .fontColor(Ui.TEXT)
@@ -1814,7 +1858,7 @@ struct LibraryHomePage {
           Column() {
             if (this.libraries.length === 0) {
               Column() {
-                Text('还没有可用的媒体库')
+                Text('还没有可用的来源或媒体库')
                   .fontSize(14)
                   .fontColor(Ui.TEXT_MUTED)
               }
@@ -1822,41 +1866,65 @@ struct LibraryHomePage {
               .padding({ top: 30, bottom: 30 })
               .alignItems(HorizontalAlign.Center)
             } else {
-              ForEach(this.libraries, (lib: LibraryRef) => {
-                Row() {
-                  Column() {
-                    Text(lib.name)
-                      .fontSize(15)
-                      .fontWeight(lib.id === this.activeLibId ? FontWeight.Bold : FontWeight.Medium)
-                      .fontColor(lib.id === this.activeLibId ? Ui.TEXT : Ui.TEXT_SOFT)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text(this.librarySubtitle(lib))
-                      .fontSize(11)
+              ForEach(this.switcherSources(), (src: SourceConfig) => {
+                Column() {
+                  Row() {
+                    Text(this.sourceDisplayName(src))
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
                       .fontColor(Ui.TEXT_MUTED)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .margin({ top: 3 })
+                    if (this.sourceTypeText(src) !== this.sourceDisplayName(src)) {
+                      Text(this.sourceTypeText(src))
+                        .fontSize(10)
+                        .fontColor(Ui.TEXT_MUTED)
+                        .margin({ left: 6 })
+                    }
                   }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
+                  .width('100%')
+                  .padding({ left: 4, right: 4, top: 8, bottom: 6 })
+                  .alignItems(VerticalAlign.Center)
 
-                  if (lib.id === this.activeLibId) {
-                    Text('●')
-                      .fontSize(12)
-                      .fontColor(this.accent)
-                  }
+                  ForEach(this.targetsForSource(src.id), (lib: BrowseTarget) => {
+                    Row() {
+                      Column() {
+                        Text(this.targetTitle(lib))
+                          .fontSize(15)
+                          .fontWeight(lib.id === this.activeLibId ? FontWeight.Bold : FontWeight.Medium)
+                          .fontColor(lib.id === this.activeLibId ? Ui.TEXT : Ui.TEXT_SOFT)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        Text(this.librarySubtitle(lib))
+                          .fontSize(11)
+                          .fontColor(Ui.TEXT_MUTED)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .margin({ top: 3 })
+                      }
+                      .alignItems(HorizontalAlign.Start)
+                      .layoutWeight(1)
+
+                      if (lib.id === this.activeLibId) {
+                        Text('●')
+                          .fontSize(12)
+                          .fontColor(this.accent)
+                      }
+                    }
+                    .width('100%')
+                    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+                    .backgroundColor(lib.id === this.activeLibId ? '#1B2937' : Ui.SURFACE_ALT)
+                    .borderRadius(12)
+                    .border({ width: 1, color: lib.id === this.activeLibId ? this.accentDim : Ui.BORDER_SOFT })
+                    .margin({ bottom: 8 })
+                    .onClick(() => {
+                      this.switchLibrary(lib);
+                    })
+                  }, (lib: BrowseTarget) => lib.id)
                 }
                 .width('100%')
-                .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-                .backgroundColor(lib.id === this.activeLibId ? '#1B2937' : Ui.SURFACE_ALT)
-                .borderRadius(12)
-                .border({ width: 1, color: lib.id === this.activeLibId ? this.accentDim : Ui.BORDER_SOFT })
-                .margin({ bottom: 8 })
-                .onClick(() => {
-                  this.switchLibrary(lib);
-                })
-              }, (lib: LibraryRef) => lib.id)
+                .margin({ bottom: 4 })
+              }, (src: SourceConfig) => src.id)
             }
           }
           .width('100%')
@@ -1951,7 +2019,7 @@ struct LibraryHomePage {
             .alignItems(HorizontalAlign.Center)
           } else if (this.errorText.length > 0 && !this.libraryLoading) {
             Column() {
-              Text('无法加载媒体库')
+              Text('无法加载内容')
                 .fontSize(20)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Ui.TEXT)

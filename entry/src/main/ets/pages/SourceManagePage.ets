@@ -1,7 +1,7 @@
 import { router, promptAction } from '@kit.ArkUI';
 import { Ui } from '../common/UiTheme';
 import { ThemePrefs } from '../common/ThemePrefs';
-import { LibraryRef, LibraryStore } from '../common/LibraryStore';
+import { BrowseTarget, LibraryStore } from '../common/LibraryStore';
 import { SourceConfig, SourceType } from '../model/MediaModels';
 import { SourceManager } from '../datasource/SourceManager';
 
@@ -110,9 +110,9 @@ struct SourceManagePage {
       LibraryStore.markDirty();
       try {
         const all = await SourceManager.all();
-        const cached = await LibraryStore.loadCachedLibraries(all);
-        const libs = await LibraryStore.discoverLibraries(all, cached);
-        const mine: LibraryRef[] = LibraryStore.librariesOfSource(libs, src.id);
+        const cached = await LibraryStore.loadCachedTargets(all);
+        const libs = await LibraryStore.discoverTargets(all, cached);
+        const mine: BrowseTarget[] = LibraryStore.targetsOfSource(libs, src.id);
         if (mine.length > 0) {
           LibraryStore.saveLastId(mine[0].id);
         }
@@ -141,7 +141,7 @@ struct SourceManagePage {
     }
     AlertDialog.show({
       title: '删除来源',
-      message: `确定删除「${s.name}」吗？其媒体库将从首页移除。`,
+      message: `确定删除「${s.name}」吗？其内容入口将从首页移除。`,
       primaryButton: {
         value: '取消',
         action: () => {
@@ -270,7 +270,7 @@ struct SourceManagePage {
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Ui.TEXT)
                 .width('100%')
-              Text('选择协议并填写连接信息，添加后自动发现媒体库')
+              Text('选择协议并填写连接信息，添加后自动发现可浏览内容')
                 .fontSize(12)
                 .fontColor(Ui.TEXT_MUTED)
                 .width('100%')
@@ -428,7 +428,7 @@ struct SourceManagePage {
             .width(40)
             .height(40)
             .color(this.accent)
-          Text('正在连接并发现媒体库…')
+          Text('正在连接并发现内容…')
             .fontSize(13)
             .fontColor(Ui.TEXT_SOFT)
             .margin({ top: 10 })
