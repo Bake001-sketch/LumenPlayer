@@ -3264,6 +3264,20 @@ struct PlayerPage {
     return Math.max(96, this.rootH - 268);
   }
 
+  /** 当前预览气泡应显示的时间点（@Builder 内直接读取状态，保证拖动过程中实时刷新） */
+  private previewDisplayMs(): number {
+    if (this.previewActive) {
+      return this.previewTargetMs;
+    }
+    if (this.seekPreviewMs >= 0) {
+      return this.seekPreviewMs;
+    }
+    if (this.scrubPreviewMs >= 0) {
+      return this.scrubPreviewMs;
+    }
+    return this.currentMs;
+  }
+
   private clearPreviewFlash(): void {
     if (this.previewFlashTimer >= 0) {
       clearTimeout(this.previewFlashTimer);
@@ -3285,14 +3299,17 @@ struct PlayerPage {
   }
 
   @Builder
-  TrickplayThumb(ms: number) {
+  TrickplayThumb() {
     Stack() {
-      if (this.trickplayUriAt(ms).length > 0) {
-        Image(this.trickplayUriAt(ms))
+      if (this.trickplayUriAt(this.previewDisplayMs()).length > 0) {
+        Image(this.trickplayUriAt(this.previewDisplayMs()))
           .width(this.tpSheetW())
           .height(this.tpSheetH())
           .objectFit(ImageFit.Fill)
-          .position({ x: this.tpOffsetX(ms), y: this.tpOffsetY(ms) })
+          .position({
+            x: this.tpOffsetX(this.previewDisplayMs()),
+            y: this.tpOffsetY(this.previewDisplayMs())
+          })
           .interpolation(ImageInterpolation.High)
       }
     }
@@ -3304,12 +3321,12 @@ struct PlayerPage {
   }
 
   @Builder
-  SeekPreviewBubble(ms: number) {
+  SeekPreviewBubble() {
     Column() {
       if (this.hasTrickplay()) {
-        this.TrickplayThumb(ms)
+        this.TrickplayThumb()
       }
-      Text(formatClock(ms))
+      Text(formatClock(this.previewDisplayMs()))
         .fontSize(13)
         .fontWeight(FontWeight.Bold)
         .fontColor('#FFFFFF')
@@ -3322,7 +3339,7 @@ struct PlayerPage {
     .border({ width: 1, color: 'rgba(255,255,255,0.25)' })
     .shadow({ radius: 10, color: '#66000000', offsetX: 0, offsetY: 3 })
     .alignItems(HorizontalAlign.Center)
-    .position({ x: this.previewBubbleX(ms), y: this.previewBubbleY() })
+    .position({ x: this.previewBubbleX(this.previewDisplayMs()), y: this.previewBubbleY() })
     .hitTestBehavior(HitTestMode.None)
   }
 
@@ -3330,7 +3347,7 @@ struct PlayerPage {
   SeekBubbleOverlay() {
     Column() {
       if (this.hasTrickplay()) {
-        this.TrickplayThumb(this.previewTargetMs)
+        this.TrickplayThumb()
       }
       Text(formatClock(this.previewTargetMs))
         .margin({ top: this.hasTrickplay() ? 4 : 0 })
@@ -4164,9 +4181,9 @@ struct PlayerPage {
       // 进度条拖动 / 快进快退 / 拇指进度条拖动预览
       if (this.rootW > 48 && !this.previewActive) {
         if (this.seekPreviewMs >= 0) {
-          this.SeekPreviewBubble(this.seekPreviewMs)
+          this.SeekPreviewBubble()
         } else if (this.scrubPreviewMs >= 0 && this.hasTrickplay()) {
-          this.SeekPreviewBubble(this.scrubPreviewMs)
+          this.SeekPreviewBubble()
         }
       }
 
