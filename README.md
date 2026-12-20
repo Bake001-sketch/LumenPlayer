@@ -19,6 +19,7 @@
 - 无自定义请求头时走 `avPlayer.url`；需要请求头（WebDAV Basic 等）时通过 `createMediaSourceWithUrl(url, headers)` + `setMediaSource` 注入
 - 播放/暂停、±10s 快进快退、进度条拖动、自动隐藏控件、缓冲/错误提示与重试；全屏安全区适配，控件不遮挡状态栏
 - **画面比例**：默认「适应屏幕」保持原始比例完整显示（AVPlayer `VIDEO_SCALE_TYPE_SCALED_ASPECT`，不再默认拉伸铺满）；播放页底部「画面」一键切换 适应 / 铺满（等比裁剪）/ 拉伸，更多面板显示源分辨率并提供三选项，选择持久化（`PlayerProPrefs`）
+- **网络流 seek 防卡死**：同一时刻仅允许一个 seek 在途，连续拖动/点击合并为最新目标，等待 `seekDone` 后再起播或处理下一次；网络流使用关键帧 seek（`SEEK_PREV_SYNC`）减少 HTTP Range 请求，本地文件使用精确 seek（`SEEK_CLOSEST`）；seek 8 秒超时自动恢复，避免 WebDAV/HTTP 多次拖动后卡住（见 `player/NativePlayer.ets`）
 - 倍速（0.5x ~ 3x）、音轨切换、内嵌字幕切换（`getTrackDescription` / `getCurrentTrack` / `selectTrack` / `deselectTrack`）
 - 续播（`startPositionMs`）与进度回传（Jellyfin `PlayingItems/.../Progress`，每 5 秒 / 暂停 / 退出 / 播完时上报）
 - 能力声明 `orientation: auto_rotation`，支持横竖屏；`network_config.json` 允许局域网明文 HTTP

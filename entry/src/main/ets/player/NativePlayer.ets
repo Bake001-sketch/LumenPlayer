@@ -64,6 +64,13 @@ export class NativePlayer {
   private durationMs: number = 0;
   private currentMs: number = 0;
   private pendingSeekMs: number = 0;
+  /** 网络流 seek 串行化：同一时刻只允许一个 seek 在途，连续操作合并为最后一次目标 */
+  private seekInFlight: boolean = false;
+  private queuedSeekMs: number = -1;
+  private seekTimer: number = -1;
+  private playAfterSeek: boolean = false;
+  private lastSeekTargetMs: number = -1;
+  private lastSeekAt: number = 0;
   private released: boolean = false;
   private tracks: TrackInfo[] = [];
   private currentSpeed: number = 1;
@@ -112,6 +119,7 @@ export class NativePlayer {
 
   async start(resource: PlaybackResource): Promise<void> {
     this.resource = resource;
+    this.resetSeekState();
     this.pendingSeekMs = resource.startPositionMs !== undefined && resource.startPositionMs > 0
       ? resource.startPositionMs : 0;
     this.initExternalSubtitles(resource.subtitleSources ? resource.subtitleSources : []);
@@ -146,11 +154,16 @@ export class NativePlayer {
       if (this.released) {
         return;
       }
+      this.resetSeekState();
       this.listener?.onBufferingChange(false);
       this.emitError(err.code, this.mapError(err.code, err.message));
     });
     p.on('timeUpdate', (time: number) => {
       if (this.released) {
+        return;
+      }
+      // seek 在途时忽略旧位置的进度回调，避免进度条回跳；seekDone 会统一同步目标位置
+      if (this.seekInFlight) {
         return;
       }
       this.currentMs = time;
@@ -165,8 +178,29 @@ export class NativePlayer {
       this.listener?.onTimeUpdate(this.currentMs, duration);
     });
     p.on('seekDone', (time: number) => {
+      if (this.released) {
+        return;
+      }
+      console.info(`[LumenPlayer] seekDone time=${time} inFlight=${this.seekInFlight}` +
+        ` queued=${this.queuedSeekMs}`);
+      if (!this.seekInFlight) {
+        return;
+      }
+      this.clearSeekTimer();
+      this.seekInFlight = false;
       this.currentMs = time;
       this.updateExternalCue(time);
+      this.listener?.onTimeUpdate(time, this.durationMs);
+      if (this.queuedSeekMs >= 0) {
+        const next = this.queuedSeekMs;
+        this.queuedSeekMs = -1;
+        this.issueSeek(next);
+        return;
+      }
+      if (this.playAfterSeek) {
+        this.playAfterSeek = false;
+        this.play();
+      }
     });
     p.on('bufferingUpdate', (infoType: media.BufferingInfoType) => {
       if (this.released) {
@@ -350,24 +384,27 @@ export class NativePlayer {
       });
     } else if (state === 'prepared') {
       this.durationMs = p.duration;
+      let startSeeking = false;
       if (this.pendingSeekMs > 0) {
         const target = Math.min(this.pendingSeekMs, Math.max(this.durationMs - 1000, 0));
         this.pendingSeekMs = 0;
         if (target > 0) {
-          try {
-            p.seek(target, media.SeekMode.SEEK_CLOSEST);
-            this.currentMs = target;
-          } catch (e) {
-            // 续播 seek 失败不阻塞起播
-          }
+          this.currentMs = target;
+          this.issueSeek(target);
+          startSeeking = this.seekInFlight;
         }
       }
       if (this.currentSpeed !== 1) {
         this.applySpeed(this.currentSpeed);
       }
       this.applyScaleMode();
-      p.play().catch(() => {
-      });
+      if (startSeeking) {
+        // 等续播 seekDone 后再起播，避免 seek 与 play 并发导致网络流卡住
+        this.playAfterSeek = true;
+      } else {
+        p.play().catch(() => {
+        });
+      }
       this.refreshTracks();
       this.mountExternalSubtitles().catch(() => {
       });
@@ -380,6 +417,7 @@ export class NativePlayer {
     } else if (state === 'completed') {
       this.listener?.onCompleted();
     } else if (state === 'error') {
+      this.resetSeekState();
       this.listener?.onBufferingChange(false);
     }
     this.listener?.onStateChange(state);
@@ -419,6 +457,12 @@ export class NativePlayer {
     if (!p) {
       return;
     }
+    // seek 在途时延后到 seekDone 再起播，避免网络流上 seek/play 竞争
+    if (this.seekInFlight) {
+      this.playAfterSeek = true;
+      return;
+    }
+    this.playAfterSeek = false;
     p.play().catch(() => {
     });
   }
@@ -428,8 +472,80 @@ export class NativePlayer {
     if (!p) {
       return;
     }
+    this.playAfterSeek = false;
     p.pause().catch(() => {
     });
+  }
+
+  private clearSeekTimer(): void {
+    if (this.seekTimer >= 0) {
+      clearTimeout(this.seekTimer);
+      this.seekTimer = -1;
+    }
+  }
+
+  private resetSeekState(): void {
+    this.clearSeekTimer();
+    this.seekInFlight = false;
+    this.queuedSeekMs = -1;
+    this.playAfterSeek = false;
+    this.lastSeekTargetMs = -1;
+    this.lastSeekAt = 0;
+  }
+
+  /** 网络流用关键帧 seek（请求范围更小、更稳），本地文件用精确 seek */
+  private seekMode(): media.SeekMode {
+    if (this.resource && this.resource.kind === 'local') {
+      return media.SeekMode.SEEK_CLOSEST;
+    }
+    return media.SeekMode.SEEK_PREV_SYNC;
+  }
+
+  private issueSeek(target: number): void {
+    const p = this.avPlayer;
+    if (!p || this.released) {
+      return;
+    }
+    this.seekInFlight = true;
+    this.lastSeekTargetMs = target;
+    this.lastSeekAt = Date.now();
+    const mode = this.seekMode();
+    console.info(`[LumenPlayer] seek start target=${target} mode=${mode} state=${this.state}`);
+    try {
+      p.seek(target, mode);
+      this.clearSeekTimer();
+      this.seekTimer = setTimeout(() => {
+        this.seekTimer = -1;
+        if (this.released || !this.seekInFlight) {
+          return;
+        }
+        console.warn(`[LumenPlayer] seek timeout target=${this.lastSeekTargetMs}` +
+          ` queued=${this.queuedSeekMs}`);
+        this.seekInFlight = false;
+        if (this.queuedSeekMs >= 0) {
+          const next = this.queuedSeekMs;
+          this.queuedSeekMs = -1;
+          this.issueSeek(next);
+          return;
+        }
+        if (this.playAfterSeek) {
+          this.playAfterSeek = false;
+          this.play();
+        }
+      }, 8000);
+    } catch (e) {
+      this.seekInFlight = false;
+      this.clearSeekTimer();
+      console.error(`[LumenPlayer] seek failed target=${target}`);
+      if (this.queuedSeekMs >= 0) {
+        const next = this.queuedSeekMs;
+        this.queuedSeekMs = -1;
+        this.issueSeek(next);
+      } else if (this.playAfterSeek) {
+        this.playAfterSeek = false;
+        this.play();
+      }
+    }
   }
 
   seekTo(ms: number): void {
@@ -445,14 +561,26 @@ export class NativePlayer {
     if (this.durationMs > 0 && target > this.durationMs) {
       target = this.durationMs;
     }
-    try {
-      p.seek(target, media.SeekMode.SEEK_CLOSEST);
-      this.currentMs = target;
-      this.updateExternalCue(target);
-      this.listener?.onTimeUpdate(target, this.durationMs);
-    } catch (e) {
-      // 忽略无效 seek
+    this.currentMs = target;
+    this.updateExternalCue(target);
+    this.listener?.onTimeUpdate(target, this.durationMs);
+    if (this.seekInFlight) {
+      // 只保留最新目标，避免连续拖动/点击产生大量并发 HTTP Range 请求；
+      // 若目标与在途 seek 相同则取消排队，等待当前 seek 完成即可
+      if (target === this.lastSeekTargetMs) {
+        this.queuedSeekMs = -1;
+        return;
+      }
+      if (this.queuedSeekMs !== target) {
+        this.queuedSeekMs = target;
+        console.info(`[LumenPlayer] seek queued target=${target}`);
+      }
+      return;
     }
+    if (this.lastSeekTargetMs === target && Date.now() - this.lastSeekAt < 400) {
+      return;
+    }
+    this.issueSeek(target);
   }
 
   /** 相对当前位置快进/快退（毫秒，正数前进） */
@@ -994,6 +1122,7 @@ export class NativePlayer {
       return;
     }
     this.released = true;
+    this.resetSeekState();
     if (this.pendingRetryTimer >= 0) {
       clearTimeout(this.pendingRetryTimer);
       this.pendingRetryTimer = -1;
