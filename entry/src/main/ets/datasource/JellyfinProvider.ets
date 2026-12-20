@@ -235,10 +235,20 @@ export class JellyfinProvider implements MediaProvider {
   private async getJson(url: string, source: SourceConfig): Promise<string> {
     const res = await httpRequest(url, 'GET', this.apiHeaders(source), '');
     if (res.status === 401) {
-      // token 失效，清空后下次重新登录
+      // token 失效：清空旧 token 并用保存的账号密码自动重新登录后重试一次
       source.token = '';
       source.userId = '';
-      throw new Error('Jellyfin 登录已过期，请刷新重试');
+      await this.ensureAuth(source);
+      const retry = await httpRequest(url, 'GET', this.apiHeaders(source), '');
+      if (retry.status === 401) {
+        source.token = '';
+        source.userId = '';
+        throw new Error('Jellyfin 登录已过期，请重新登录');
+      }
+      if (retry.status < 200 || retry.status >= 300) {
+        throw new Error(`Jellyfin 请求失败: HTTP ${retry.status}`);
+      }
+      return retry.body;
     }
     if (res.status < 200 || res.status >= 300) {
       throw new Error(`Jellyfin 请求失败: HTTP ${res.status}`);

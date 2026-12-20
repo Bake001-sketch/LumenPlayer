@@ -156,6 +156,7 @@ struct SettingsPage {
       name: display,
       serverUrl: jellyfinBaseUrl(src.url),
       username: src.username,
+      password: src.password,
       token: src.token,
       userId: src.userId,
       lastUsed: Date.now()
@@ -171,8 +172,10 @@ struct SettingsPage {
     }
     this.authBusy = true;
     try {
-      const updated = await SourceManager.switchJellyfinAccount(src.id, acc.username, '', acc.token, acc.userId,
-        acc.name, acc.serverUrl);
+      const pwd = acc.password.length > 0 ? acc.password
+        : (acc.username === src.username ? src.password : '');
+      const updated = await SourceManager.switchJellyfinAccount(src.id, acc.username, pwd, acc.token,
+        acc.userId, acc.name, acc.serverUrl);
       if (!updated) {
         this.toast('切换失败：数据源不存在');
         return;
@@ -221,6 +224,7 @@ struct SettingsPage {
         name: result.name,
         serverUrl: base,
         username: username,
+        password: password,
         token: result.token,
         userId: result.userId,
         lastUsed: Date.now()

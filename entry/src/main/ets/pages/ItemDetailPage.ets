@@ -72,6 +72,7 @@ struct ItemDetailPage {
   private pageShown: boolean = false;
   /** 递增加载令牌：切换条目/离开页面后忽略过期的异步结果 */
   private loadToken: number = 0;
+  private episodesToken: number = 0;
   private offlineTimer: number = -1;
   private offlineRefreshing: boolean = false;
 
@@ -395,6 +396,7 @@ struct ItemDetailPage {
       return;
     }
     this.itemId = itemId;
+    this.episodesToken++;
     this.detail = emptyMediaItem();
     this.hasDetail = false;
     this.favorite = false;
@@ -462,10 +464,14 @@ struct ItemDetailPage {
     if (!src) {
       return;
     }
+    const token = ++this.episodesToken;
     this.episodesLoading = true;
     try {
       const provider = SourceManager.provider(src.type);
       const eps = await provider.list(src, `episodes:${this.detail.id}:${seasonId}`);
+      if (token !== this.episodesToken) {
+        return;
+      }
       eps.sort((a: MediaItem, b: MediaItem) => {
         const ea = a.episodeNumber !== undefined ? a.episodeNumber : 0;
         const eb = b.episodeNumber !== undefined ? b.episodeNumber : 0;
@@ -474,11 +480,16 @@ struct ItemDetailPage {
       this.episodes = eps;
       await SourceManager.persist();
     } catch (err) {
+      if (token !== this.episodesToken) {
+        return;
+      }
       const e = err as Error;
       this.toast(e.message ? e.message : '加载剧集失败');
       this.episodes = [];
     } finally {
-      this.episodesLoading = false;
+      if (token === this.episodesToken) {
+        this.episodesLoading = false;
+      }
     }
   }
 

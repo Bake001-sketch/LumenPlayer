@@ -8,9 +8,15 @@ export interface BookPage {
   text: string;
 }
 
+export interface BookChapter {
+  title: string;
+  text: string;
+}
+
 export interface ParsedBook {
   title: string;
   pages: BookPage[];
+  chapters: BookChapter[];
   chapterCount: number;
 }
 
@@ -293,7 +299,8 @@ function splitLongText(text: string, target: number): string[] {
   return chunks;
 }
 
-function paginateText(chapterTitle: string, text: string, pages: BookPage[]): void {
+function paginateText(chapterTitle: string, text: string, pages: BookPage[], target: number = PAGE_CHAR_TARGET): void {
+  const charTarget = target > 0 ? target : PAGE_CHAR_TARGET;
   const paragraphs = text.split('\n');
   let buffer = '';
   const flush = (): void => {
@@ -308,9 +315,9 @@ function paginateText(chapterTitle: string, text: string, pages: BookPage[]): vo
     if (para.length === 0) {
       continue;
     }
-    if (para.length > PAGE_CHAR_TARGET) {
+    if (para.length > charTarget) {
       flush();
-      const chunks = splitLongText(para, PAGE_CHAR_TARGET);
+      const chunks = splitLongText(para, charTarget);
       for (const chunk of chunks) {
         if (chunk.length > 0) {
           pages.push({ chapterTitle: chapterTitle, text: chunk });
@@ -320,7 +327,7 @@ function paginateText(chapterTitle: string, text: string, pages: BookPage[]): vo
     }
     if (buffer.length === 0) {
       buffer = para;
-    } else if (buffer.length + 1 + para.length <= PAGE_CHAR_TARGET) {
+    } else if (buffer.length + 1 + para.length <= charTarget) {
       buffer = `${buffer}\n${para}`;
     } else {
       flush();
@@ -328,6 +335,14 @@ function paginateText(chapterTitle: string, text: string, pages: BookPage[]): vo
     }
   }
   flush();
+}
+
+function paginateChapters(chapters: BookChapter[], target: number): BookPage[] {
+  const pages: BookPage[] = [];
+  for (const ch of chapters) {
+    paginateText(ch.title, ch.text, pages, target);
+  }
+  return pages;
 }
 
 function isTextCandidate(bookName: string, headAscii: string): boolean {
@@ -348,6 +363,21 @@ function isTextCandidate(bookName: string, headAscii: string): boolean {
 
 /** EPUB / 纯文本解析与分页 */
 export class EpubReader {
+  /** 按字号重新分页：字号越大每页字符越少（19 号约 720 字） */
+  static reflow(chapters: BookChapter[], fontSize: number): BookPage[] {
+    const base = 19;
+    const safeSize = fontSize > 0 ? fontSize : base;
+    const ratio = base / safeSize;
+    let target = Math.round(PAGE_CHAR_TARGET * ratio * ratio);
+    if (target < 300) {
+      target = 300;
+    }
+    if (target > 1200) {
+      target = 1200;
+    }
+    return paginateChapters(chapters, target);
+  }
+
   static async parse(zipPath: string, extractDir: string, bookName: string = ''): Promise<ParsedBook> {
     const head = readHead(zipPath, 160);
     if (head.length === 0) {
@@ -392,12 +422,12 @@ export class EpubReader {
     } else {
       content = normalizePlainText(raw);
     }
-    const pages: BookPage[] = [];
-    paginateText(title, content, pages);
+    const chapters: BookChapter[] = [{ title: title, text: content }];
+    const pages = paginateChapters(chapters, PAGE_CHAR_TARGET);
     if (pages.length === 0) {
       throw new Error('未找到可读的文本内容');
     }
-    return { title: title, pages: pages, chapterCount: 1 };
+    return { title: title, pages: pages, chapters: chapters, chapterCount: 1 };
   }
 
   private static async parseEpub(zipPath: string, extractDir: string, bookName: string): Promise<ParsedBook> {
@@ -500,7 +530,7 @@ export class EpubReader {
 
     const metaTitle = cleanInline(firstGroup(opf, /<dc:title\b[^>]*>([\s\S]*?)<\/dc:title>/i));
     const title = metaTitle.length > 0 ? metaTitle : defaultTitle(bookName);
-    const pages: BookPage[] = [];
+    const chapters: BookChapter[] = [];
     let chapterCount = 0;
     for (let i = 0; i < docPaths.length; i++) {
       const docFile = `${extractDir}/${docPaths[i]}`;
@@ -525,12 +555,13 @@ export class EpubReader {
       if (text.length === 0) {
         continue;
       }
-      paginateText(chapterTitle, text, pages);
+      chapters.push({ title: chapterTitle, text: text });
       chapterCount++;
     }
+    const pages = paginateChapters(chapters, PAGE_CHAR_TARGET);
     if (pages.length === 0) {
       throw new Error('EPUB 中未找到可读的文本内容');
     }
-    return { title: title, pages: pages, chapterCount: chapterCount };
+    return { title: title, pages: pages, chapters: chapters, chapterCount: chapterCount };
   }
 }

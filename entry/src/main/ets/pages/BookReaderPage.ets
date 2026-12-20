@@ -7,7 +7,7 @@ import {
   clearBookCache,
   downloadBookFile
 } from '../datasource/jellyfin/JellyfinMediaLibrary';
-import { BookPage, EpubReader } from '../datasource/books/EpubReader';
+import { BookChapter, BookPage, EpubReader } from '../datasource/books/EpubReader';
 import { BookProgressEntry, BookProgressStore } from '../datasource/books/BookProgressStore';
 
 interface BookReaderParams {
@@ -30,6 +30,7 @@ struct BookReaderPage {
   @State bookTitle: string = '阅读';
   @State pages: BookPage[] = [];
   @State currentPage: number = 0;
+  private chapters: BookChapter[] = [];
   @State fontSize: number = DEFAULT_FONT_SIZE;
   @State chapterTitle: string = '';
   private sourceId: string = '';
@@ -96,17 +97,22 @@ struct BookReaderPage {
       if (parsed.pages.length === 0) {
         throw new Error('未解析到可读内容');
       }
+      this.chapters = parsed.chapters;
       this.pages = parsed.pages;
       if (parsed.title.length > 0 && (this.bookTitle.length === 0 || this.bookTitle === '阅读')) {
         this.bookTitle = parsed.title;
       }
       let page = 0;
+      let savedPercent = -1;
       const progress: BookProgressEntry | undefined = BookProgressStore.get(this.itemId);
       if (progress !== undefined) {
         if (progress.fontSize >= MIN_FONT_SIZE && progress.fontSize <= MAX_FONT_SIZE) {
           this.fontSize = Math.round(progress.fontSize);
         }
         page = Math.round(progress.page);
+        if (progress.percent !== undefined && progress.percent >= 0 && progress.percent <= 1) {
+          savedPercent = progress.percent;
+        }
       }
       if (page < 0) {
         page = 0;
@@ -114,8 +120,33 @@ struct BookReaderPage {
       if (page >= parsed.pages.length) {
         page = parsed.pages.length - 1;
       }
-      this.currentPage = page;
-      this.updateChapterTitle();
+      if (this.fontSize !== DEFAULT_FONT_SIZE) {
+        // 先按保存的字号重新分页，再按全书进度恢复页码
+        this.pages = EpubReader.reflow(this.chapters, this.fontSize);
+        if (this.pages.length === 0) {
+          this.pages = parsed.pages;
+        }
+        if (savedPercent >= 0) {
+          this.currentPage = Math.round(savedPercent * (this.pages.length - 1));
+        } else {
+          // 兼容旧进度（无 percent）：按默认分页的页码映射到新分页
+          this.reflowForFontSize(parsed.pages, page);
+        }
+        if (this.currentPage < 0) {
+          this.currentPage = 0;
+        }
+        if (this.currentPage >= this.pages.length) {
+          this.currentPage = this.pages.length - 1;
+        }
+        this.updateChapterTitle();
+      } else {
+        if (savedPercent >= 0) {
+          this.currentPage = Math.round(savedPercent * (parsed.pages.length - 1));
+        } else {
+          this.currentPage = page;
+        }
+        this.updateChapterTitle();
+      }
       this.loading = false;
       this.loadingBook = false;
     } catch (e) {
@@ -145,7 +176,8 @@ struct BookReaderPage {
     if (this.itemId.length === 0 || this.pages.length === 0) {
       return;
     }
-    BookProgressStore.save(this.itemId, this.currentPage, this.fontSize);
+    const percent = this.pages.length > 1 ? this.currentPage / (this.pages.length - 1) : 0;
+    BookProgressStore.save(this.itemId, this.currentPage, this.fontSize, percent);
   }
 
   private goToPage(index: number): void {
@@ -172,6 +204,70 @@ struct BookReaderPage {
     }
   }
 
+  private reflowForFontSize(oldPages: BookPage[], oldIndex: number): void {
+    if (this.chapters.length === 0 || oldPages.length === 0) {
+      return;
+    }
+    const next = EpubReader.reflow(this.chapters, this.fontSize);
+    if (next.length === 0) {
+      return;
+    }
+    let target = -1;
+    const oldPage = oldIndex >= 0 && oldIndex < oldPages.length ? oldPages[oldIndex] : undefined;
+    if (oldPage !== undefined) {
+      const needle = oldPage.text.trim().substring(0, Math.min(20, oldPage.text.trim().length));
+      if (needle.length > 0) {
+        for (let i = 0; i < next.length; i++) {
+          if (next[i].chapterTitle === oldPage.chapterTitle && next[i].text.indexOf(needle) >= 0) {
+            target = i;
+            break;
+          }
+        }
+      }
+      if (target < 0) {
+        let oldStart = 0;
+        let oldEnd = oldPages.length;
+        for (let i = 0; i < oldPages.length; i++) {
+          if (oldPages[i].chapterTitle === oldPage.chapterTitle) {
+            oldStart = i;
+            break;
+          }
+        }
+        for (let i = oldPages.length - 1; i >= 0; i--) {
+          if (oldPages[i].chapterTitle === oldPage.chapterTitle) {
+            oldEnd = i + 1;
+            break;
+          }
+        }
+        let newStart = -1;
+        let newEnd = -1;
+        for (let i = 0; i < next.length; i++) {
+          if (next[i].chapterTitle === oldPage.chapterTitle) {
+            if (newStart < 0) {
+              newStart = i;
+            }
+            newEnd = i + 1;
+          }
+        }
+        const oldCount = oldEnd - oldStart;
+        const newCount = newStart >= 0 ? newEnd - newStart : 0;
+        if (oldCount > 0 && newCount > 0) {
+          const oldPos = oldIndex - oldStart;
+          target = newStart + Math.min(newCount - 1, Math.floor(oldPos * newCount / oldCount));
+        }
+      }
+    }
+    if (target < 0) {
+      target = Math.min(next.length - 1, Math.round(oldIndex * next.length / oldPages.length));
+    }
+    if (target < 0) {
+      target = 0;
+    }
+    this.pages = next;
+    this.currentPage = target;
+    this.updateChapterTitle();
+  }
+
   private changeFontSize(delta: number): void {
     let next = this.fontSize + delta;
     if (next < MIN_FONT_SIZE) {
@@ -183,7 +279,10 @@ struct BookReaderPage {
     if (next === this.fontSize) {
       return;
     }
+    const oldPages = this.pages;
+    const oldIndex = this.currentPage;
     this.fontSize = next;
+    this.reflowForFontSize(oldPages, oldIndex);
     this.saveProgress();
     try {
       this.scroller.scrollEdge(Edge.Top);

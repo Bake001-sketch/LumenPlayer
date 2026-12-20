@@ -1,13 +1,14 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { AppEnv } from './AppEnv';
 
-/** 已保存的 Jellyfin 账号（不保存明文密码，仅保存登录后的 token 与用户信息） */
+/** 已保存的 Jellyfin 账号（保存登录凭据以支持切换账号后 token 过期时自动重新登录） */
 export interface JellyfinAccount {
   id: string;
   sourceId: string;
   name: string;
   serverUrl: string;
   username: string;
+  password: string;
   token: string;
   userId: string;
   lastUsed: number;
@@ -99,6 +100,7 @@ export class AccountStore {
         const sourceId = AccountStore.readString(rec, 'sourceId');
         const serverUrl = AccountStore.trimUrl(AccountStore.readString(rec, 'serverUrl'));
         const username = AccountStore.readString(rec, 'username');
+        const password = AccountStore.readString(rec, 'password');
         const token = AccountStore.readString(rec, 'token');
         const userId = AccountStore.readString(rec, 'userId');
         if (sourceId.length === 0 || serverUrl.length === 0) {
@@ -122,6 +124,7 @@ export class AccountStore {
           name: name,
           serverUrl: serverUrl,
           username: username,
+          password: password,
           token: token,
           userId: userId,
           lastUsed: AccountStore.readNumber(rec, 'lastUsed')
@@ -147,6 +150,7 @@ export class AccountStore {
           'name': a.name,
           'serverUrl': a.serverUrl,
           'username': a.username,
+          'password': a.password,
           'token': a.token,
           'userId': a.userId,
           'lastUsed': a.lastUsed
@@ -189,6 +193,7 @@ export class AccountStore {
             name: account.name.length > 0 ? account.name : a.name,
             serverUrl: AccountStore.trimUrl(account.serverUrl),
             username: account.username.length > 0 ? account.username : a.username,
+            password: account.password.length > 0 ? account.password : a.password,
             token: account.token,
             userId: account.userId.length > 0 ? account.userId : a.userId,
             lastUsed: account.lastUsed > 0 ? account.lastUsed : a.lastUsed
@@ -207,6 +212,7 @@ export class AccountStore {
         name: account.name.length > 0 ? account.name : (account.username.length > 0 ? account.username : 'Jellyfin 账号'),
         serverUrl: AccountStore.trimUrl(account.serverUrl),
         username: account.username,
+        password: account.password,
         token: account.token,
         userId: account.userId,
         lastUsed: account.lastUsed > 0 ? account.lastUsed : Date.now()
@@ -241,6 +247,7 @@ export class AccountStore {
           name: a.name,
           serverUrl: a.serverUrl,
           username: a.username,
+          password: a.password,
           token: a.token,
           userId: a.userId,
           lastUsed: Date.now()

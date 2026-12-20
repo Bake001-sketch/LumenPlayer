@@ -99,6 +99,13 @@ struct SourceManagePage {
     };
     this.saving = true;
     try {
+      // 保存前先验证地址与账号可用，避免无效来源被保存后首页无任何提示
+      const provider = SourceManager.provider(type);
+      if (type === SourceType.WEBDAV) {
+        await provider.list(src, '');
+      } else if (type === SourceType.JELLYFIN) {
+        await provider.list(src, 'libraries');
+      }
       await SourceManager.add(src);
       LibraryStore.markDirty();
       try {

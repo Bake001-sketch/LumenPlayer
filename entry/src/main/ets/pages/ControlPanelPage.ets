@@ -60,6 +60,7 @@ struct ControlPanelPage {
 
   private admin: JellyfinAdmin | null = null;
   private adminSourceId: string = '';
+  private dataToken: number = 0;
 
   aboutToAppear(): void {
     this.initSources();
@@ -132,6 +133,7 @@ struct ControlPanelPage {
     this.selectedSourceId = id;
     this.admin = null;
     this.adminSourceId = '';
+    this.dataToken++;
     this.resetData();
     this.refreshAll();
   }
@@ -167,17 +169,26 @@ struct ControlPanelPage {
     if (!admin) {
       return;
     }
+    const token = this.dataToken;
     this.systemLoading = true;
     this.systemError = '';
     try {
       const info = await admin.getSystemInfo();
+      if (token !== this.dataToken) {
+        return;
+      }
       this.systemInfo = info;
       this.hasSystemInfo = true;
     } catch (err) {
+      if (token !== this.dataToken) {
+        return;
+      }
       const e = err as Error;
       this.systemError = e && e.message ? e.message : '加载失败';
     } finally {
-      this.systemLoading = false;
+      if (token === this.dataToken) {
+        this.systemLoading = false;
+      }
     }
   }
 
@@ -186,16 +197,25 @@ struct ControlPanelPage {
     if (!admin) {
       return;
     }
+    const token = this.dataToken;
     this.sessionsLoading = true;
     this.sessionsError = '';
     try {
       const list = await admin.getSessions();
+      if (token !== this.dataToken) {
+        return;
+      }
       this.sessions = list;
     } catch (err) {
+      if (token !== this.dataToken) {
+        return;
+      }
       const e = err as Error;
       this.sessionsError = e && e.message ? e.message : '加载失败';
     } finally {
-      this.sessionsLoading = false;
+      if (token === this.dataToken) {
+        this.sessionsLoading = false;
+      }
     }
   }
 
@@ -204,16 +224,25 @@ struct ControlPanelPage {
     if (!admin) {
       return;
     }
+    const token = this.dataToken;
     this.tasksLoading = true;
     this.tasksError = '';
     try {
       const list = await admin.getScheduledTasks();
+      if (token !== this.dataToken) {
+        return;
+      }
       this.tasks = list;
     } catch (err) {
+      if (token !== this.dataToken) {
+        return;
+      }
       const e = err as Error;
       this.tasksError = e && e.message ? e.message : '加载失败';
     } finally {
-      this.tasksLoading = false;
+      if (token === this.dataToken) {
+        this.tasksLoading = false;
+      }
     }
   }
 
@@ -222,16 +251,25 @@ struct ControlPanelPage {
     if (!admin) {
       return;
     }
+    const token = this.dataToken;
     this.librariesLoading = true;
     this.librariesError = '';
     try {
       const list = await admin.getLibraries();
+      if (token !== this.dataToken) {
+        return;
+      }
       this.libraries = list;
     } catch (err) {
+      if (token !== this.dataToken) {
+        return;
+      }
       const e = err as Error;
       this.librariesError = e && e.message ? e.message : '加载失败';
     } finally {
-      this.librariesLoading = false;
+      if (token === this.dataToken) {
+        this.librariesLoading = false;
+      }
     }
   }
 
@@ -240,16 +278,25 @@ struct ControlPanelPage {
     if (!admin) {
       return;
     }
+    const token = this.dataToken;
     this.usersLoading = true;
     this.usersError = '';
     try {
       const list = await admin.getUsers();
+      if (token !== this.dataToken) {
+        return;
+      }
       this.users = list;
     } catch (err) {
+      if (token !== this.dataToken) {
+        return;
+      }
       const e = err as Error;
       this.usersError = e && e.message ? e.message : '加载失败';
     } finally {
-      this.usersLoading = false;
+      if (token === this.dataToken) {
+        this.usersLoading = false;
+      }
     }
   }
 

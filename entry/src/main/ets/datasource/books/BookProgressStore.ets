@@ -4,6 +4,8 @@ import { AppEnv } from '../../common/AppEnv';
 export interface BookProgressEntry {
   page: number;
   fontSize: number;
+  /** 全书进度比例（0~1），用于字号变化重新分页后恢复阅读位置 */
+  percent?: number;
   updatedAt: number;
 }
 
@@ -51,7 +53,7 @@ export class BookProgressStore {
     return entry;
   }
 
-  static save(itemId: string, page: number, fontSize: number): void {
+  static save(itemId: string, page: number, fontSize: number, percent: number = -1): void {
     if (itemId.length === 0) {
       return;
     }
@@ -62,6 +64,9 @@ export class BookProgressStore {
         fontSize: fontSize,
         updatedAt: Date.now()
       };
+      if (percent >= 0 && percent <= 1) {
+        entry.percent = percent;
+      }
       all[itemId] = entry;
       AppEnv.writeText(BookProgressStore.filePath(), JSON.stringify(all));
     } catch (e) {

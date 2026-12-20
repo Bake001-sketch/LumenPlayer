@@ -62,6 +62,8 @@ interface PlayerParams {
   playlistTitle?: string;
   poster?: string;
   shuffle?: boolean;
+  shuffleOrder?: number[];
+  shufflePos?: number;
   repeatMode?: string;
   history?: QueueHistoryEntry[];
 }
@@ -319,7 +321,8 @@ struct PlayerPage {
         this.originalPlaylist = params.playlist.slice();
         this.playlistTitle = params.playlistTitle ? params.playlistTitle : '';
         this.playQueue = PlayQueue.fromPlaylist(params.playlist, pIdx,
-          params.shuffle === true, repeatModeFromString(params.repeatMode));
+          params.shuffle === true, repeatModeFromString(params.repeatMode),
+          params.shuffleOrder, params.shufflePos);
         const curItem = this.playQueue.current();
         if (this.poster.length === 0 && curItem && curItem.poster !== undefined) {
           this.poster = curItem.poster;
@@ -607,6 +610,12 @@ struct PlayerPage {
       return;
     }
     const playlist = this.originalPlaylist ? this.originalPlaylist.slice() : this.playQueue.items();
+    const order = this.playQueue.getOrder();
+    let pos = this.playQueue.getPos();
+    const orderPos = order.indexOf(targetIdx);
+    if (orderPos >= 0) {
+      pos = orderPos;
+    }
     const params: PlayerParams = {
       resource: res,
       playlist: playlist,
@@ -614,6 +623,8 @@ struct PlayerPage {
       playlistTitle: this.playlistTitle,
       poster: target.poster !== undefined ? target.poster : '',
       shuffle: this.playQueue.isShuffle(),
+      shuffleOrder: order,
+      shufflePos: pos,
       repeatMode: this.playQueue.getRepeat()
     };
     await this.commitSwitch(params);
@@ -716,6 +727,8 @@ struct PlayerPage {
         playlistTitle: this.playlistTitle,
         poster: this.poster,
         shuffle: q.isShuffle(),
+        shuffleOrder: q.getOrder(),
+        shufflePos: q.getPos(),
         repeatMode: q.getRepeat()
       } as PlayerParams;
     }
@@ -1209,7 +1222,25 @@ struct PlayerPage {
 
   private skip(ms: number): void {
     if (this.status === 'completed') {
+      // 结束后快退：从结尾前 10s 继续播放；快进：从 0 起算并继续播放
       this.cancelCompletionPlanning();
+      this.interruptedBySystem = false;
+      this.intendedPlaying = true;
+      this.status = 'prepared';
+      const base = ms < 0 ? this.durationMs : 0;
+      let target = base + ms;
+      if (target < 0) {
+        target = 0;
+      }
+      if (this.durationMs > 0 && target > this.durationMs) {
+        target = this.durationMs;
+      }
+      this.player.seekTo(target);
+      this.player.play();
+      hapticTap(this.thumbSettings.haptics, 12);
+      this.showControls();
+      this.pushSessionState(true);
+      return;
     }
     this.player.seekBy(ms);
     hapticTap(this.thumbSettings.haptics, 12);

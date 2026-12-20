@@ -63,6 +63,43 @@ export class LocalProvider implements MediaProvider {
           // 单个条目补充失败忽略
         }
       }
+      // Download 根不可用时的导入会回退到沙箱 videos 目录，这里合并展示，避免文件导入后不可见
+      if (path === DOWNLOAD_PREFIX) {
+        const sandboxRoot = this.rootDir();
+        const downloadRoot = DownloadLibrary.downloadRootPath();
+        if (downloadRoot.length === 0 || downloadRoot !== sandboxRoot) {
+          try {
+            const names = fs.listFileSync(sandboxRoot);
+            for (const name of names) {
+              if (name.length === 0 || name.startsWith('.') || !isVideoFile(name)) {
+                continue;
+              }
+              try {
+                const full = `${sandboxRoot}/${name}`;
+                const st = fs.statSync(full);
+                if (st.isDirectory()) {
+                  continue;
+                }
+                const item: MediaItem = {
+                  id: name,
+                  name: name,
+                  path: name,
+                  isDir: false,
+                  size: st.size,
+                  mimeType: '',
+                  modified: st.mtime * 1000
+                };
+                LocalMetadata.enrich(item, full, names);
+                downloadItems.push(item);
+              } catch (e) {
+                // 跳过无法访问的沙箱条目
+              }
+            }
+          } catch (e) {
+            // 沙箱目录不可读时忽略
+          }
+        }
+      }
       return downloadItems;
     }
     const root = this.rootDir();

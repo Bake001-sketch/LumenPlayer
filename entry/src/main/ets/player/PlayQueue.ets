@@ -43,9 +43,9 @@ export class PlayQueue {
   private shuffleOn: boolean = false;
   private upcomingOnly: boolean = false;
 
-  /** 从完整 playlist + 当前下标初始化 */
+  /** 从完整 playlist + 当前下标初始化；可传入已保存的随机顺序与位置以跨页面保持顺序 */
   static fromPlaylist(items: MediaItem[], index: number, shuffle: boolean = false,
-    repeat: RepeatMode = RepeatMode.OFF): PlayQueue {
+    repeat: RepeatMode = RepeatMode.OFF, savedOrder?: number[], savedPos?: number): PlayQueue {
     const q = new PlayQueue();
     q.list = items.slice();
     q.repeat = repeat;
@@ -60,8 +60,41 @@ export class PlayQueue {
     if (idx >= n) {
       idx = n - 1;
     }
+    if (savedOrder !== undefined && savedPos !== undefined && savedOrder.length === n &&
+      savedPos >= 0 && savedPos < n && q.isValidOrder(savedOrder) && savedOrder[savedPos] === idx) {
+      q.shuffleOn = shuffle;
+      q.order = savedOrder.slice();
+      q.pos = savedPos;
+      return q;
+    }
     q.buildOrder(idx, shuffle);
     return q;
+  }
+
+  private isValidOrder(order: number[]): boolean {
+    const n = this.list.length;
+    if (order.length !== n) {
+      return false;
+    }
+    const seen: boolean[] = [];
+    for (let i = 0; i < n; i++) {
+      seen.push(false);
+    }
+    for (const v of order) {
+      if (v < 0 || v >= n || seen[v]) {
+        return false;
+      }
+      seen[v] = true;
+    }
+    return true;
+  }
+
+  getOrder(): number[] {
+    return this.order.slice();
+  }
+
+  getPos(): number {
+    return this.pos;
   }
 
   /** 仅 upcoming queue（旧剧集语义：当前项不在 items 中） */
