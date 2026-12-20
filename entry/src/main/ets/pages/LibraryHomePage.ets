@@ -3,6 +3,11 @@ import { picker, fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { AppEnv } from '../common/AppEnv';
 import { BrowseTarget, LibraryKind, LibraryScope, LibraryStore } from '../common/LibraryStore';
+import {
+  JellyfinBrowseConfig,
+  JellyfinBrowseTemplate,
+  JellyfinViewPrefs
+} from '../common/JellyfinViewPrefs';
 import { Ui } from '../common/UiTheme';
 import { ThemePrefs } from '../common/ThemePrefs';
 import {
@@ -86,6 +91,9 @@ struct LibraryHomePage {
   @State jfLoadingMore: boolean = false;
   @State jfShowFilter: boolean = false;
   @State jfShowSort: boolean = false;
+  @State jfShowTemplates: boolean = false;
+  @State jfTemplates: JellyfinBrowseTemplate[] = [];
+  @State jfTemplateName: string = '';
   @State jfTempType: string = 'all';
   @State jfTempGenre: string = '';
   @State jfTempYear: string = '';
@@ -95,6 +103,7 @@ struct LibraryHomePage {
   @State jfTempSortDesc: boolean = false;
 
   private pageScroller: Scroller = new Scroller();
+  private lastConfigLibId: string = '';
 
   @State currentPath: string = '';
   @State currentLabel: string = '';
@@ -281,7 +290,7 @@ struct LibraryHomePage {
     this.showSearch = false;
     this.jfShowFilter = false;
     this.jfShowSort = false;
-    this.resetJellyfinFilters();
+    this.jfShowTemplates = false;
     this.activeLibId = lib.id;
     LibraryStore.saveLastId(lib.id);
     this.scrollHomeTop();
@@ -316,6 +325,17 @@ struct LibraryHomePage {
     LibraryStore.saveLastId(lib.id);
     this.currentPath = lib.path;
     this.currentLabel = lib.name;
+    if (this.lastConfigLibId !== lib.id) {
+      this.lastConfigLibId = lib.id;
+      this.jfShowFilter = false;
+      this.jfShowSort = false;
+      this.jfShowTemplates = false;
+      if (src.type === SourceType.JELLYFIN && lib.scope === LibraryScope.LIBRARY) {
+        this.applyJfConfig(JellyfinViewPrefs.loadLibraryConfig(lib.id));
+      } else {
+        this.resetJellyfinFilters();
+      }
+    }
     this.libraryLoading = true;
     const seq = ++this.loadSeq;
     try {
@@ -441,6 +461,144 @@ struct LibraryHomePage {
     this.jfLoadingMore = false;
   }
 
+  private currentJfConfig(): JellyfinBrowseConfig {
+    return {
+      viewMode: this.jfViewMode,
+      sort: this.jfSort,
+      sortDesc: this.jfSortDesc,
+      type: this.jfType,
+      genre: this.jfGenre,
+      year: this.jfYear,
+      watched: this.jfWatched,
+      minRating: this.jfMinRating
+    };
+  }
+
+  private applyJfConfig(cfg: JellyfinBrowseConfig): void {
+    this.jfViewMode = cfg.viewMode;
+    this.jfSort = cfg.sort;
+    this.jfSortDesc = cfg.sortDesc;
+    this.jfType = cfg.type;
+    this.jfGenre = cfg.genre;
+    this.jfYear = cfg.year;
+    this.jfWatched = cfg.watched;
+    this.jfMinRating = cfg.minRating;
+    this.jfFacetsGenres = [];
+    this.jfFacetsYears = [];
+    this.jfHasMore = false;
+    this.jfLoadingMore = false;
+  }
+
+  private saveCurrentJfConfig(): void {
+    const lib = this.activeLibrary();
+    if (lib !== undefined && lib.sourceType === SourceType.JELLYFIN && lib.scope === LibraryScope.LIBRARY) {
+      JellyfinViewPrefs.saveLibraryConfig(lib.id, this.currentJfConfig());
+    }
+  }
+
+  private jfSortName(key: string): string {
+    for (const opt of this.jellyfinSortOptions()) {
+      if (opt.key === key) {
+        return opt.label;
+      }
+    }
+    return '名称';
+  }
+
+  private jfTypeName(key: string): string {
+    if (key === 'all') {
+      return '';
+    }
+    for (const opt of this.jellyfinTypeOptions()) {
+      if (opt.key === key) {
+        return opt.label;
+      }
+    }
+    return key;
+  }
+
+  private jfWatchedName(key: string): string {
+    for (const opt of this.jellyfinWatchedOptions()) {
+      if (opt.key === key) {
+        return opt.label;
+      }
+    }
+    return '';
+  }
+
+  private jfConfigSummary(cfg: JellyfinBrowseConfig): string {
+    const parts: string[] = [];
+    if (cfg.viewMode === 'list') {
+      parts.push('列表');
+    } else if (cfg.viewMode === 'folder') {
+      parts.push('文件夹');
+    } else {
+      parts.push('海报');
+    }
+    parts.push(`${this.jfSortName(cfg.sort)} ${cfg.sortDesc ? '↓' : '↑'}`);
+    const typeName = this.jfTypeName(cfg.type);
+    if (typeName.length > 0) {
+      parts.push(typeName);
+    }
+    if (cfg.watched !== 'all') {
+      const w = this.jfWatchedName(cfg.watched);
+      if (w.length > 0) {
+        parts.push(w);
+      }
+    }
+    if (cfg.minRating !== '0') {
+      parts.push(`${cfg.minRating} 分以上`);
+    }
+    if (cfg.genre.length > 0) {
+      parts.push(cfg.genre);
+    }
+    if (cfg.year.length > 0) {
+      parts.push(cfg.year);
+    }
+    return parts.join(' · ');
+  }
+
+  private openJfTemplates(): void {
+    this.jfTemplates = JellyfinViewPrefs.allTemplates();
+    this.jfTemplateName = '';
+    this.jfShowTemplates = true;
+  }
+
+  private saveJfTemplate(): void {
+    const name = this.jfTemplateName.trim();
+    if (name.length === 0) {
+      this.toast('请输入模板名称');
+      return;
+    }
+    JellyfinViewPrefs.saveTemplate(name, this.currentJfConfig());
+    this.jfTemplates = JellyfinViewPrefs.allTemplates();
+    this.jfTemplateName = '';
+    this.toast(`模板「${name}」已保存`);
+  }
+
+  private applyJfTemplate(tpl: JellyfinBrowseTemplate): void {
+    this.applyJfConfig(tpl.config);
+    this.saveCurrentJfConfig();
+    this.jfShowTemplates = false;
+    this.refreshJellyfinLibrary();
+  }
+
+  private deleteJfTemplate(id: string): void {
+    JellyfinViewPrefs.deleteTemplate(id);
+    this.jfTemplates = JellyfinViewPrefs.allTemplates();
+    this.toast('模板已删除');
+  }
+
+  private resetJfConfig(): void {
+    const lib = this.activeLibrary();
+    if (lib !== undefined) {
+      JellyfinViewPrefs.clearLibraryConfig(lib.id);
+    }
+    this.applyJfConfig(JellyfinViewPrefs.defaultConfig());
+    this.jfShowTemplates = false;
+    this.refreshJellyfinLibrary();
+  }
+
   private jellyfinTypeOptions(): JfOption[] {
     const lib = this.activeLibrary();
     const kind = lib !== undefined ? lib.kind : LibraryKind.VIDEO;
@@ -514,12 +672,7 @@ struct LibraryHomePage {
   }
 
   private jfSortLabel(): string {
-    for (const opt of this.jellyfinSortOptions()) {
-      if (opt.key === this.jfSort) {
-        return opt.label;
-      }
-    }
-    return '名称';
+    return this.jfSortName(this.jfSort);
   }
 
   private jfActiveFilterCount(): number {
@@ -701,6 +854,7 @@ struct LibraryHomePage {
       return;
     }
     this.jfViewMode = mode;
+    this.saveCurrentJfConfig();
     this.refreshJellyfinLibrary();
   }
 
@@ -742,6 +896,7 @@ struct LibraryHomePage {
     this.jfWatched = this.jfTempWatched;
     this.jfMinRating = this.jfTempMinRating;
     this.jfShowFilter = false;
+    this.saveCurrentJfConfig();
     this.refreshJellyfinLibrary();
   }
 
@@ -751,6 +906,7 @@ struct LibraryHomePage {
     this.jfYear = '';
     this.jfWatched = 'all';
     this.jfMinRating = '0';
+    this.saveCurrentJfConfig();
     this.refreshJellyfinLibrary();
   }
 
@@ -764,6 +920,7 @@ struct LibraryHomePage {
     this.jfSort = this.jfTempSort;
     this.jfSortDesc = this.jfTempSortDesc;
     this.jfShowSort = false;
+    this.saveCurrentJfConfig();
     this.refreshJellyfinLibrary();
   }
 
@@ -1938,7 +2095,7 @@ struct LibraryHomePage {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-    .padding({ left: 16, right: 100, top: 58, bottom: 8 })
+    .padding({ left: 16, right: 100, top: 50, bottom: 8 })
   }
 
   @Builder
@@ -1960,64 +2117,76 @@ struct LibraryHomePage {
   @Builder
   JellyfinLibraryControls() {
     Column() {
-      Scroll() {
-        Row({ space: 8 }) {
-          ForEach(this.jellyfinViewModeOptions(), (opt: JfOption) => {
-            Text(opt.label)
-              .fontSize(12)
-              .fontWeight(this.jfViewMode === opt.key ? FontWeight.Medium : FontWeight.Regular)
-              .fontColor(this.jfViewMode === opt.key ? this.onAccent : Ui.TEXT_SOFT)
-              .backgroundColor(this.jfViewMode === opt.key ? this.accent : Ui.CHIP_BG)
-              .border({ width: 1, color: this.jfViewMode === opt.key ? this.accent : Ui.BORDER })
-              .borderRadius(15)
-              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-              .onClick(() => {
-                this.setJfViewMode(opt.key);
-              })
-          }, (opt: JfOption) => `jf_vm_${opt.key}`)
-
-          Text(`排序·${this.jfSortLabel()} ${this.jfSortDesc ? '↓' : '↑'}`)
+      Row({ space: 8 }) {
+        ForEach(this.jellyfinViewModeOptions(), (opt: JfOption) => {
+          Text(opt.label)
             .fontSize(12)
-            .fontColor(Ui.TEXT_SOFT)
-            .backgroundColor(Ui.CHIP_BG)
-            .border({ width: 1, color: Ui.BORDER })
+            .fontWeight(this.jfViewMode === opt.key ? FontWeight.Medium : FontWeight.Regular)
+            .fontColor(this.jfViewMode === opt.key ? this.onAccent : Ui.TEXT_SOFT)
+            .backgroundColor(this.jfViewMode === opt.key ? this.accent : Ui.CHIP_BG)
+            .border({ width: 1, color: this.jfViewMode === opt.key ? this.accent : Ui.BORDER })
             .borderRadius(15)
             .padding({ left: 12, right: 12, top: 7, bottom: 7 })
             .onClick(() => {
-              this.openJfSort();
+              this.setJfViewMode(opt.key);
+            })
+        }, (opt: JfOption) => `jf_vm_${opt.key}`)
+
+        Text('模板')
+          .fontSize(12)
+          .fontColor(Ui.TEXT_SOFT)
+          .backgroundColor(Ui.CHIP_BG)
+          .border({ width: 1, color: Ui.BORDER })
+          .borderRadius(15)
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .onClick(() => {
+            this.openJfTemplates();
+          })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16 })
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 8 }) {
+        Text(`排序·${this.jfSortLabel()} ${this.jfSortDesc ? '↓' : '↑'}`)
+          .fontSize(12)
+          .fontColor(Ui.TEXT_SOFT)
+          .backgroundColor(Ui.CHIP_BG)
+          .border({ width: 1, color: Ui.BORDER })
+          .borderRadius(15)
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .onClick(() => {
+            this.openJfSort();
+          })
+
+        if (this.jfViewMode !== 'folder') {
+          Text(this.jfActiveFilterCount() > 0 ? `筛选 · ${this.jfActiveFilterCount()}` : '筛选')
+            .fontSize(12)
+            .fontWeight(this.jfActiveFilterCount() > 0 ? FontWeight.Medium : FontWeight.Regular)
+            .fontColor(this.jfActiveFilterCount() > 0 ? this.onAccent : Ui.TEXT_SOFT)
+            .backgroundColor(this.jfActiveFilterCount() > 0 ? this.accent : Ui.CHIP_BG)
+            .border({ width: 1, color: this.jfActiveFilterCount() > 0 ? this.accent : Ui.BORDER })
+            .borderRadius(15)
+            .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+            .onClick(() => {
+              this.openJfFilter();
             })
 
-          if (this.jfViewMode !== 'folder') {
-            Text(this.jfActiveFilterCount() > 0 ? `筛选 · ${this.jfActiveFilterCount()}` : '筛选')
+          if (this.jfActiveFilterCount() > 0) {
+            Text('重置')
               .fontSize(12)
-              .fontWeight(this.jfActiveFilterCount() > 0 ? FontWeight.Medium : FontWeight.Regular)
-              .fontColor(this.jfActiveFilterCount() > 0 ? this.onAccent : Ui.TEXT_SOFT)
-              .backgroundColor(this.jfActiveFilterCount() > 0 ? this.accent : Ui.CHIP_BG)
-              .border({ width: 1, color: this.jfActiveFilterCount() > 0 ? this.accent : Ui.BORDER })
-              .borderRadius(15)
-              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+              .fontColor(Ui.TEXT_MUTED)
+              .padding({ left: 6, right: 6, top: 7, bottom: 7 })
               .onClick(() => {
-                this.openJfFilter();
+                this.clearJfFilters();
               })
-
-            if (this.jfActiveFilterCount() > 0) {
-              Text('重置')
-                .fontSize(12)
-                .fontColor(Ui.TEXT_MUTED)
-                .padding({ left: 6, right: 6, top: 7, bottom: 7 })
-                .onClick(() => {
-                  this.clearJfFilters();
-                })
-            }
           }
         }
-        .padding({ left: 16, right: 16 })
-        .alignItems(VerticalAlign.Center)
       }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
       .width('100%')
-      .height(44)
+      .padding({ left: 16, right: 16 })
+      .margin({ top: 8 })
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
     .padding({ bottom: 8 })
@@ -2412,6 +2581,185 @@ struct LibraryHomePage {
     .height('100%')
   }
 
+  @Builder
+  JellyfinTemplateSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#A6000000')
+        .onClick(() => {
+          this.jfShowTemplates = false;
+        })
+      Column() {
+        Row() {
+          Text('视图模板')
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Ui.TEXT)
+          Blank()
+          Text('关闭')
+            .fontSize(13)
+            .fontColor(Ui.TEXT_MUTED)
+            .padding({ left: 12, top: 6, bottom: 6 })
+            .onClick(() => {
+              this.jfShowTemplates = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 18, bottom: 10 })
+        .alignItems(VerticalAlign.Center)
+
+        Scroll() {
+          Column() {
+            Text('保存当前配置')
+              .fontSize(12)
+              .fontColor(Ui.TEXT_MUTED)
+              .width('100%')
+              .margin({ bottom: 8 })
+            Row() {
+              TextInput({ placeholder: '模板名称', text: this.jfTemplateName })
+                .fontSize(13)
+                .height(40)
+                .layoutWeight(1)
+                .backgroundColor(Ui.SURFACE_ALT)
+                .fontColor(Ui.TEXT)
+                .border({ width: 1, color: Ui.BORDER })
+                .borderRadius(12)
+                .padding({ left: 12, right: 12 })
+                .onChange((v: string) => {
+                  this.jfTemplateName = v;
+                })
+              Button('保存')
+                .fontSize(13)
+                .height(40)
+                .padding({ left: 18, right: 18 })
+                .backgroundColor(this.accent)
+                .fontColor(this.onAccent)
+                .borderRadius(20)
+                .margin({ left: 10 })
+                .onClick(() => {
+                  this.saveJfTemplate();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Text(`当前配置：${this.jfConfigSummary(this.currentJfConfig())}`)
+              .fontSize(11)
+              .fontColor(Ui.TEXT_MUTED)
+              .width('100%')
+              .margin({ top: 8 })
+
+            Text('模板列表')
+              .fontSize(12)
+              .fontColor(Ui.TEXT_MUTED)
+              .width('100%')
+              .margin({ top: 16, bottom: 8 })
+            ForEach(this.jfTemplates, (tpl: JellyfinBrowseTemplate) => {
+              Row() {
+                Column() {
+                  Row() {
+                    Text(tpl.name)
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(Ui.TEXT)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    if (tpl.builtin) {
+                      Text('内置')
+                        .fontSize(10)
+                        .fontColor(Ui.TEXT_MUTED)
+                        .backgroundColor(Ui.CHIP_BG)
+                        .borderRadius(8)
+                        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                        .margin({ left: 6 })
+                    }
+                  }
+                  .alignItems(VerticalAlign.Center)
+                  Text(this.jfConfigSummary(tpl.config))
+                    .fontSize(11)
+                    .fontColor(Ui.TEXT_MUTED)
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                    .margin({ top: 3 })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                Text('应用')
+                  .fontSize(12)
+                  .fontColor(this.accent)
+                  .padding({ left: 10, right: 8, top: 8, bottom: 8 })
+                  .onClick(() => {
+                    this.applyJfTemplate(tpl);
+                  })
+                if (!tpl.builtin) {
+                  Text('删除')
+                    .fontSize(12)
+                    .fontColor(Ui.TEXT_MUTED)
+                    .padding({ left: 4, right: 4, top: 8, bottom: 8 })
+                    .onClick(() => {
+                      this.deleteJfTemplate(tpl.id);
+                    })
+                }
+              }
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+              .backgroundColor(Ui.SURFACE_ALT)
+              .borderRadius(12)
+              .border({ width: 1, color: Ui.BORDER_SOFT })
+              .margin({ bottom: 8 })
+              .alignItems(VerticalAlign.Center)
+            }, (tpl: JellyfinBrowseTemplate) => tpl.id)
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 8 })
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 520 })
+        .scrollBar(BarState.Off)
+
+        Row() {
+          Button('重置为默认')
+            .fontSize(13)
+            .height(40)
+            .padding({ left: 16, right: 16 })
+            .backgroundColor(Ui.CHIP_BG)
+            .fontColor(Ui.TEXT_SOFT)
+            .border({ width: 1, color: Ui.BORDER })
+            .borderRadius(20)
+            .onClick(() => {
+              this.resetJfConfig();
+            })
+          Blank()
+          Button('关闭')
+            .fontSize(13)
+            .height(40)
+            .padding({ left: 18, right: 18 })
+            .backgroundColor(Ui.CHIP_BG)
+            .fontColor(Ui.TEXT_SOFT)
+            .border({ width: 1, color: Ui.BORDER })
+            .borderRadius(20)
+            .onClick(() => {
+              this.jfShowTemplates = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 24 })
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .backgroundColor(Ui.SURFACE)
+      .borderRadius({ topLeft: 24, topRight: 24 })
+      .border({ width: 1, color: Ui.BORDER_SOFT })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   // ==================== UI：主内容 ====================
 
   @Builder
@@ -2635,6 +2983,7 @@ struct LibraryHomePage {
     }
     .width('100%')
     .height('100%')
+    .align(Alignment.TopStart)
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
   }
@@ -3061,6 +3410,9 @@ struct LibraryHomePage {
         }
         if (this.jfShowSort) {
           this.JellyfinSortSheet()
+        }
+        if (this.jfShowTemplates) {
+          this.JellyfinTemplateSheet()
         }
 
         if (this.loading || this.libraryLoading) {
