@@ -202,18 +202,34 @@ export interface PlaybackResource {
 
 /** 列表查询选项（排序 / 筛选 / 分页，由数据源按需支持） */
 export interface ListOptions {
-  /** 排序字段：SortName / DateCreated / ProductionYear / CommunityRating / Random 等 */
+  /** 排序字段：SortName / DateCreated / ProductionYear / CommunityRating / Runtime / Random 等 */
   sortBy?: string;
   /** Ascending / Descending */
   sortOrder?: string;
   /** 条目类型过滤（逗号分隔，如 Movie,Series,Episode,Audio） */
   itemTypes?: string;
+  /** 是否递归查询整个媒体库（Jellyfin 媒体库全量浏览） */
+  recursive?: boolean;
+  /** 题材过滤（逗号分隔） */
+  genres?: string;
+  /** 年份过滤（逗号分隔） */
+  years?: string;
+  /** Jellyfin Filters 参数：IsUnplayed / IsPlayed / IsFavorite 等 */
+  filters?: string;
+  /** 最低社区评分 */
+  minCommunityRating?: number;
   /** 分页起始下标 */
   startIndex?: number;
   /** 分页数量 */
   limit?: number;
   /** 搜索关键词 */
   searchTerm?: string;
+}
+
+/** 媒体库可用的筛选项 */
+export interface LibraryFacets {
+  genres: string[];
+  years: number[];
 }
 
 export interface MediaProvider {
@@ -231,6 +247,8 @@ export interface MediaProvider {
   getSimilar?(source: SourceConfig, itemId: string): Promise<MediaItem[]>;
   /** 可选：获取指定父项的子项（合集/BoxSet 内容等；失败/不支持返回空数组） */
   getChildren?(source: SourceConfig, parentId: string): Promise<MediaItem[]>;
+  /** 可选：获取媒体库可用筛选项（题材 / 年份等） */
+  getLibraryFacets?(source: SourceConfig, parentId: string): Promise<LibraryFacets>;
   /** 可选：删除本地/可管理的数据项（文件或目录） */
   deleteItem?(source: SourceConfig, item: MediaItem): Promise<void>;
 }

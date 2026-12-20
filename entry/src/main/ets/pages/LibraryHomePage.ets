@@ -6,6 +6,8 @@ import { BrowseTarget, LibraryKind, LibraryScope, LibraryStore } from '../common
 import { Ui } from '../common/UiTheme';
 import { ThemePrefs } from '../common/ThemePrefs';
 import {
+  LibraryFacets,
+  ListOptions,
   MediaItem,
   PlaybackResource,
   SourceConfig,
@@ -39,6 +41,14 @@ interface Crumb {
   label: string;
 }
 
+interface JfOption {
+  key: string;
+  label: string;
+  types?: string;
+}
+
+const JF_LIB_PAGE_SIZE: number = 120;
+
 @Entry
 @Component
 struct LibraryHomePage {
@@ -60,6 +70,31 @@ struct LibraryHomePage {
   @State homeNextUp: MediaItem[] = [];
   @State homeLatest: MediaItem[] = [];
   @State homeAudio: MediaItem[] = [];
+
+  // Jellyfin 媒体库全量浏览：显示模式 / 排序 / 组合筛选
+  @State jfViewMode: string = 'poster';
+  @State jfSort: string = 'SortName';
+  @State jfSortDesc: boolean = false;
+  @State jfType: string = 'all';
+  @State jfGenre: string = '';
+  @State jfYear: string = '';
+  @State jfWatched: string = 'all';
+  @State jfMinRating: string = '0';
+  @State jfFacetsGenres: string[] = [];
+  @State jfFacetsYears: number[] = [];
+  @State jfHasMore: boolean = false;
+  @State jfLoadingMore: boolean = false;
+  @State jfShowFilter: boolean = false;
+  @State jfShowSort: boolean = false;
+  @State jfTempType: string = 'all';
+  @State jfTempGenre: string = '';
+  @State jfTempYear: string = '';
+  @State jfTempWatched: string = 'all';
+  @State jfTempMinRating: string = '0';
+  @State jfTempSort: string = 'SortName';
+  @State jfTempSortDesc: boolean = false;
+
+  private pageScroller: Scroller = new Scroller();
 
   @State currentPath: string = '';
   @State currentLabel: string = '';
@@ -244,8 +279,12 @@ struct LibraryHomePage {
   private async switchLibrary(lib: BrowseTarget): Promise<void> {
     this.showSwitcher = false;
     this.showSearch = false;
+    this.jfShowFilter = false;
+    this.jfShowSort = false;
+    this.resetJellyfinFilters();
     this.activeLibId = lib.id;
     LibraryStore.saveLastId(lib.id);
+    this.scrollHomeTop();
     await this.loadActiveLibrary();
   }
 
@@ -266,6 +305,8 @@ struct LibraryHomePage {
     this.searchResults = [];
     this.searchCommitted = false;
     this.showSearch = false;
+    this.jfHasMore = false;
+    this.jfLoadingMore = false;
     if (!lib || !src) {
       this.currentPath = '';
       this.currentLabel = '';
@@ -282,6 +323,8 @@ struct LibraryHomePage {
         await this.loadJellyfinHome(src, seq);
       } else if (src.type === SourceType.WEBDAV && lib.path.startsWith('lib:')) {
         await this.loadWebDavLibrary(src, lib, seq);
+      } else if (src.type === SourceType.JELLYFIN && lib.scope === LibraryScope.LIBRARY) {
+        await this.loadJellyfinLibrary(src, lib, seq, false);
       } else {
         const list = await SourceManager.provider(src.type).list(src, lib.path);
         if (seq !== this.loadSeq) {
@@ -368,6 +411,391 @@ struct LibraryHomePage {
       // 忽略继续观看货架错误
     }
     await SourceManager.persist();
+  }
+
+  // ==================== Jellyfin 媒体库：全量内容 / 筛选 / 排序 / 显示模式 ====================
+
+  private isJellyfinContentLibrary(): boolean {
+    const lib = this.activeLibrary();
+    return lib !== undefined && lib.sourceType === SourceType.JELLYFIN &&
+      lib.scope === LibraryScope.LIBRARY && this.depth === 0;
+  }
+
+  private scrollHomeTop(): void {
+    try {
+      this.pageScroller.scrollEdge(Edge.Top);
+    } catch (e) {
+      // 忽略滚动复位失败
+    }
+  }
+
+  private resetJellyfinFilters(): void {
+    this.jfType = 'all';
+    this.jfGenre = '';
+    this.jfYear = '';
+    this.jfWatched = 'all';
+    this.jfMinRating = '0';
+    this.jfFacetsGenres = [];
+    this.jfFacetsYears = [];
+    this.jfHasMore = false;
+    this.jfLoadingMore = false;
+  }
+
+  private jellyfinTypeOptions(): JfOption[] {
+    const lib = this.activeLibrary();
+    const kind = lib !== undefined ? lib.kind : LibraryKind.VIDEO;
+    if (kind === LibraryKind.MUSIC) {
+      return [
+        { key: 'all', label: '全部', types: 'Audio' },
+        { key: 'album', label: '专辑', types: 'MusicAlbum' },
+        { key: 'artist', label: '艺术家', types: 'MusicArtist' }
+      ];
+    }
+    if (kind === LibraryKind.BOOKS) {
+      return [{ key: 'all', label: '全部', types: 'Book' }];
+    }
+    if (kind === LibraryKind.PHOTOS) {
+      return [{ key: 'all', label: '全部', types: 'Photo' }];
+    }
+    return [
+      { key: 'all', label: '全部', types: 'Movie,Series,BoxSet,Video,MusicVideo' },
+      { key: 'movie', label: '电影', types: 'Movie' },
+      { key: 'series', label: '剧集', types: 'Series' },
+      { key: 'episode', label: '单集', types: 'Episode' },
+      { key: 'video', label: '视频', types: 'Video,MusicVideo' }
+    ];
+  }
+
+  private currentJellyfinTypes(): string {
+    const options = this.jellyfinTypeOptions();
+    for (const opt of options) {
+      if (opt.key === this.jfType && opt.types !== undefined) {
+        return opt.types;
+      }
+    }
+    return options.length > 0 && options[0].types !== undefined ? options[0].types : 'Movie,Series';
+  }
+
+  private jellyfinViewModeOptions(): JfOption[] {
+    return [
+      { key: 'poster', label: '海报' },
+      { key: 'list', label: '列表' },
+      { key: 'folder', label: '文件夹' }
+    ];
+  }
+
+  private jellyfinSortOptions(): JfOption[] {
+    return [
+      { key: 'SortName', label: '名称' },
+      { key: 'DateCreated', label: '添加时间' },
+      { key: 'ProductionYear', label: '发行年份' },
+      { key: 'CommunityRating', label: '评分' },
+      { key: 'Runtime', label: '时长' },
+      { key: 'Random', label: '随机' }
+    ];
+  }
+
+  private jellyfinWatchedOptions(): JfOption[] {
+    return [
+      { key: 'all', label: '全部' },
+      { key: 'unplayed', label: '未观看' },
+      { key: 'played', label: '已观看' },
+      { key: 'favorite', label: '收藏' }
+    ];
+  }
+
+  private jellyfinRatingOptions(): JfOption[] {
+    return [
+      { key: '0', label: '全部' },
+      { key: '6', label: '6 分以上' },
+      { key: '7', label: '7 分以上' },
+      { key: '8', label: '8 分以上' }
+    ];
+  }
+
+  private jfSortLabel(): string {
+    for (const opt of this.jellyfinSortOptions()) {
+      if (opt.key === this.jfSort) {
+        return opt.label;
+      }
+    }
+    return '名称';
+  }
+
+  private jfActiveFilterCount(): number {
+    let n = 0;
+    if (this.jfType !== 'all') {
+      n++;
+    }
+    if (this.jfGenre.length > 0) {
+      n++;
+    }
+    if (this.jfYear.length > 0) {
+      n++;
+    }
+    if (this.jfWatched !== 'all') {
+      n++;
+    }
+    if (this.jfMinRating !== '0') {
+      n++;
+    }
+    return n;
+  }
+
+  private async ensureJellyfinFacets(src: SourceConfig, lib: BrowseTarget, page: MediaItem[],
+    seq: number): Promise<void> {
+    if (this.jfFacetsGenres.length > 0 && this.jfFacetsYears.length > 0) {
+      return;
+    }
+    const provider = SourceManager.provider(src.type);
+    let facets: LibraryFacets | undefined = undefined;
+    if (provider.getLibraryFacets) {
+      try {
+        facets = await provider.getLibraryFacets(src, lib.path);
+      } catch (e) {
+        facets = undefined;
+      }
+    }
+    if (seq !== this.loadSeq) {
+      return;
+    }
+    const genres: string[] = [];
+    const years: number[] = [];
+    if (facets !== undefined) {
+      for (const g of facets.genres) {
+        if (g.length > 0 && genres.indexOf(g) < 0) {
+          genres.push(g);
+        }
+      }
+      for (const y of facets.years) {
+        if (y > 0 && years.indexOf(y) < 0) {
+          years.push(y);
+        }
+      }
+    }
+    if (genres.length === 0 || years.length === 0) {
+      for (const it of page) {
+        if (genres.length === 0 && it.genres !== undefined && it.genres.length > 0) {
+          const parts = it.genres.indexOf(' / ') >= 0 ? it.genres.split(' / ') : it.genres.split(',');
+          for (const p of parts) {
+            const g = p.trim();
+            if (g.length > 0 && genres.indexOf(g) < 0) {
+              genres.push(g);
+            }
+          }
+        }
+        if (years.length === 0 && it.productionYear !== undefined && it.productionYear > 0 &&
+          years.indexOf(it.productionYear) < 0) {
+          years.push(it.productionYear);
+        }
+      }
+    }
+    genres.sort((a: string, b: string) => a.localeCompare(b));
+    years.sort((a: number, b: number) => b - a);
+    this.jfFacetsGenres = genres;
+    this.jfFacetsYears = years;
+  }
+
+  private async loadJellyfinLibrary(src: SourceConfig, lib: BrowseTarget, seq: number,
+    append: boolean): Promise<void> {
+    const provider = SourceManager.provider(src.type);
+    const folder = this.jfViewMode === 'folder';
+    const options: ListOptions = {
+      sortBy: this.jfSort,
+      sortOrder: this.jfSortDesc ? 'Descending' : 'Ascending',
+      startIndex: append ? this.items.length : 0,
+      limit: JF_LIB_PAGE_SIZE
+    };
+    if (folder) {
+      options.recursive = false;
+    } else {
+      options.recursive = true;
+      options.itemTypes = this.currentJellyfinTypes();
+      if (this.jfGenre.length > 0) {
+        options.genres = this.jfGenre;
+      }
+      if (this.jfYear.length > 0) {
+        options.years = this.jfYear;
+      }
+      if (this.jfWatched === 'unplayed') {
+        options.filters = 'IsUnplayed';
+      } else if (this.jfWatched === 'played') {
+        options.filters = 'IsPlayed';
+      } else if (this.jfWatched === 'favorite') {
+        options.filters = 'IsFavorite';
+      }
+      const minRating = parseInt(this.jfMinRating);
+      if (!isNaN(minRating) && minRating > 0) {
+        options.minCommunityRating = minRating;
+      }
+    }
+    const page = await provider.list(src, lib.path, options);
+    if (seq !== this.loadSeq) {
+      return;
+    }
+    this.items = append ? this.items.concat(page) : page;
+    this.jfHasMore = page.length >= JF_LIB_PAGE_SIZE;
+    await SourceManager.persist();
+    if (!folder && !append) {
+      await this.ensureJellyfinFacets(src, lib, page, seq);
+    }
+  }
+
+  private async refreshJellyfinLibrary(): Promise<void> {
+    const lib = this.activeLibrary();
+    const src = this.activeSource();
+    if (!lib || !src || src.type !== SourceType.JELLYFIN || lib.scope !== LibraryScope.LIBRARY) {
+      return;
+    }
+    this.errorText = '';
+    this.libraryLoading = true;
+    this.jfLoadingMore = false;
+    const seq = ++this.loadSeq;
+    try {
+      await this.loadJellyfinLibrary(src, lib, seq, false);
+      if (seq === this.loadSeq) {
+        this.scrollHomeTop();
+      }
+    } catch (err) {
+      if (seq !== this.loadSeq) {
+        return;
+      }
+      const e = err as Error;
+      this.errorText = e.message ? e.message : '加载失败';
+      this.items = [];
+      this.jfHasMore = false;
+    } finally {
+      if (seq === this.loadSeq) {
+        this.libraryLoading = false;
+      }
+    }
+  }
+
+  private async loadMoreJellyfinLibrary(): Promise<void> {
+    if (this.jfLoadingMore || !this.jfHasMore || this.libraryLoading) {
+      return;
+    }
+    const lib = this.activeLibrary();
+    const src = this.activeSource();
+    if (!lib || !src || src.type !== SourceType.JELLYFIN || lib.scope !== LibraryScope.LIBRARY) {
+      return;
+    }
+    const seq = this.loadSeq;
+    this.jfLoadingMore = true;
+    try {
+      await this.loadJellyfinLibrary(src, lib, seq, true);
+    } catch (err) {
+      if (seq === this.loadSeq) {
+        const e = err as Error;
+        this.toast(e.message ? e.message : '加载更多失败');
+      }
+    } finally {
+      if (seq === this.loadSeq) {
+        this.jfLoadingMore = false;
+      }
+    }
+  }
+
+  private setJfViewMode(mode: string): void {
+    if (this.jfViewMode === mode) {
+      return;
+    }
+    this.jfViewMode = mode;
+    this.refreshJellyfinLibrary();
+  }
+
+  private openJfFilter(): void {
+    this.jfTempType = this.jfType;
+    this.jfTempGenre = this.jfGenre;
+    this.jfTempYear = this.jfYear;
+    this.jfTempWatched = this.jfWatched;
+    this.jfTempMinRating = this.jfMinRating;
+    this.jfShowFilter = true;
+  }
+
+  private onJfTempChip(group: string, key: string): void {
+    if (group === 'type') {
+      this.jfTempType = key;
+    } else if (group === 'genre') {
+      this.jfTempGenre = key;
+    } else if (group === 'year') {
+      this.jfTempYear = key;
+    } else if (group === 'watched') {
+      this.jfTempWatched = key;
+    } else if (group === 'rating') {
+      this.jfTempMinRating = key;
+    }
+  }
+
+  private resetJfTempFilters(): void {
+    this.jfTempType = 'all';
+    this.jfTempGenre = '';
+    this.jfTempYear = '';
+    this.jfTempWatched = 'all';
+    this.jfTempMinRating = '0';
+  }
+
+  private applyJfFilter(): void {
+    this.jfType = this.jfTempType;
+    this.jfGenre = this.jfTempGenre;
+    this.jfYear = this.jfTempYear;
+    this.jfWatched = this.jfTempWatched;
+    this.jfMinRating = this.jfTempMinRating;
+    this.jfShowFilter = false;
+    this.refreshJellyfinLibrary();
+  }
+
+  private clearJfFilters(): void {
+    this.jfType = 'all';
+    this.jfGenre = '';
+    this.jfYear = '';
+    this.jfWatched = 'all';
+    this.jfMinRating = '0';
+    this.refreshJellyfinLibrary();
+  }
+
+  private openJfSort(): void {
+    this.jfTempSort = this.jfSort;
+    this.jfTempSortDesc = this.jfSortDesc;
+    this.jfShowSort = true;
+  }
+
+  private applyJfSort(): void {
+    this.jfSort = this.jfTempSort;
+    this.jfSortDesc = this.jfTempSortDesc;
+    this.jfShowSort = false;
+    this.refreshJellyfinLibrary();
+  }
+
+  private jellyfinHeaderMeta(): string {
+    const lib = this.activeLibrary();
+    const sub = lib !== undefined ? this.librarySubtitle(lib) : 'Jellyfin · 媒体库';
+    if (this.items.length === 0) {
+      return sub;
+    }
+    return `${sub} · ${this.items.length}${this.jfHasMore ? '+' : ''} 项`;
+  }
+
+  private jellyfinListMeta(item: MediaItem): string {
+    const parts: string[] = [];
+    if (item.subTitle !== undefined && item.subTitle.length > 0 &&
+      item.itemType !== 'movie' && item.itemType !== 'series' &&
+      item.subTitle !== '音乐' && item.subTitle !== String(item.productionYear)) {
+      parts.push(item.subTitle);
+    }
+    if (item.productionYear !== undefined && item.productionYear > 0) {
+      parts.push(String(item.productionYear));
+    }
+    if (item.genres !== undefined && item.genres.length > 0) {
+      parts.push(item.genres);
+    }
+    if (item.runtimeMs !== undefined && item.runtimeMs > 0) {
+      parts.push(formatDuration(item.runtimeMs));
+    }
+    if (item.communityRating !== undefined && item.communityRating > 0) {
+      parts.push(`★ ${item.communityRating.toFixed(1)}`);
+    }
+    return parts.join(' · ');
   }
 
   private async loadPathContents(path: string): Promise<void> {
@@ -987,7 +1415,8 @@ struct LibraryHomePage {
 
   private showEmptyGeneric(): boolean {
     return this.depth === 0 && !this.libraryLoading && this.errorText.length === 0 &&
-      this.items.length === 0 && !this.isSourceHome() && !this.showEmptyLocal();
+      this.items.length === 0 && !this.isSourceHome() && !this.showEmptyLocal() &&
+      !this.isJellyfinContentLibrary();
   }
 
   private columnCount(): number {
@@ -1487,11 +1916,507 @@ struct LibraryHomePage {
     .alignItems(HorizontalAlign.Start)
   }
 
+  // ==================== UI：Jellyfin 媒体库浏览 ====================
+
+  @Builder
+  JellyfinLibraryHeader() {
+    Column() {
+      Text(this.currentLabel)
+        .fontSize(26)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Ui.TEXT)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+      Text(this.jellyfinHeaderMeta())
+        .fontSize(12)
+        .fontColor(Ui.TEXT_MUTED)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .margin({ top: 4 })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 16, right: 100, top: 58, bottom: 8 })
+  }
+
+  @Builder
+  JfOptionChip(label: string, active: boolean, group: string, key: string) {
+    Text(label)
+      .fontSize(12)
+      .fontWeight(active ? FontWeight.Medium : FontWeight.Regular)
+      .fontColor(active ? this.onAccent : Ui.TEXT_SOFT)
+      .backgroundColor(active ? this.accent : Ui.CHIP_BG)
+      .border({ width: 1, color: active ? this.accent : Ui.BORDER })
+      .borderRadius(15)
+      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .margin({ right: 8, bottom: 8 })
+      .onClick(() => {
+        this.onJfTempChip(group, key);
+      })
+  }
+
+  @Builder
+  JellyfinLibraryControls() {
+    Column() {
+      Scroll() {
+        Row({ space: 8 }) {
+          ForEach(this.jellyfinViewModeOptions(), (opt: JfOption) => {
+            Text(opt.label)
+              .fontSize(12)
+              .fontWeight(this.jfViewMode === opt.key ? FontWeight.Medium : FontWeight.Regular)
+              .fontColor(this.jfViewMode === opt.key ? this.onAccent : Ui.TEXT_SOFT)
+              .backgroundColor(this.jfViewMode === opt.key ? this.accent : Ui.CHIP_BG)
+              .border({ width: 1, color: this.jfViewMode === opt.key ? this.accent : Ui.BORDER })
+              .borderRadius(15)
+              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+              .onClick(() => {
+                this.setJfViewMode(opt.key);
+              })
+          }, (opt: JfOption) => `jf_vm_${opt.key}`)
+
+          Text(`排序·${this.jfSortLabel()} ${this.jfSortDesc ? '↓' : '↑'}`)
+            .fontSize(12)
+            .fontColor(Ui.TEXT_SOFT)
+            .backgroundColor(Ui.CHIP_BG)
+            .border({ width: 1, color: Ui.BORDER })
+            .borderRadius(15)
+            .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+            .onClick(() => {
+              this.openJfSort();
+            })
+
+          if (this.jfViewMode !== 'folder') {
+            Text(this.jfActiveFilterCount() > 0 ? `筛选 · ${this.jfActiveFilterCount()}` : '筛选')
+              .fontSize(12)
+              .fontWeight(this.jfActiveFilterCount() > 0 ? FontWeight.Medium : FontWeight.Regular)
+              .fontColor(this.jfActiveFilterCount() > 0 ? this.onAccent : Ui.TEXT_SOFT)
+              .backgroundColor(this.jfActiveFilterCount() > 0 ? this.accent : Ui.CHIP_BG)
+              .border({ width: 1, color: this.jfActiveFilterCount() > 0 ? this.accent : Ui.BORDER })
+              .borderRadius(15)
+              .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+              .onClick(() => {
+                this.openJfFilter();
+              })
+
+            if (this.jfActiveFilterCount() > 0) {
+              Text('重置')
+                .fontSize(12)
+                .fontColor(Ui.TEXT_MUTED)
+                .padding({ left: 6, right: 6, top: 7, bottom: 7 })
+                .onClick(() => {
+                  this.clearJfFilters();
+                })
+            }
+          }
+        }
+        .padding({ left: 16, right: 16 })
+        .alignItems(VerticalAlign.Center)
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
+      .height(44)
+    }
+    .width('100%')
+    .padding({ bottom: 8 })
+  }
+
+  @Builder
+  JellyfinListView() {
+    Column() {
+      ForEach(this.items, (item: MediaItem) => {
+        Row() {
+          if (item.poster !== undefined && item.poster.length > 0) {
+            ArtworkImage({
+              source: this.activeSource(),
+              sourceId: this.activeSourceId(),
+              url: item.poster,
+              widthV: 54,
+              heightV: 78,
+              radius: 8,
+              fit: ImageFit.Cover,
+              bgColor: Ui.SURFACE_ALT
+            })
+          } else {
+            Column() {
+              Text(this.placeholderIcon(item))
+                .fontSize(22)
+                .fontColor(Ui.TEXT_MUTED)
+            }
+            .width(54)
+            .height(78)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(Ui.SURFACE_ALT)
+            .borderRadius(8)
+          }
+          Column() {
+            Row() {
+              Text(item.name)
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Ui.TEXT)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              if (item.favorite === true) {
+                Text('★')
+                  .fontSize(12)
+                  .fontColor(Ui.STAR)
+                  .margin({ left: 6 })
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+
+            if (this.jellyfinListMeta(item).length > 0) {
+              Text(this.jellyfinListMeta(item))
+                .fontSize(11)
+                .fontColor(Ui.TEXT_MUTED)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+                .margin({ top: 3 })
+            }
+            if (item.overview !== undefined && item.overview.length > 0) {
+              Text(item.overview)
+                .fontSize(11)
+                .lineHeight(16)
+                .fontColor(Ui.TEXT_FAINT)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+                .margin({ top: 4 })
+            }
+            if (!item.isDir && item.playedPercent !== undefined && item.playedPercent > 0) {
+              Progress({ value: item.playedPercent, total: 100, type: ProgressType.Linear })
+                .width('100%')
+                .height(3)
+                .color(this.accent)
+                .backgroundColor(Ui.BORDER_SOFT)
+                .margin({ top: 6 })
+            }
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          .margin({ left: 12 })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+        .alignItems(VerticalAlign.Top)
+        .onClick(() => {
+          this.onItemTap(item);
+        })
+        .gesture(LongPressGesture().onAction(() => {
+          this.onItemLongPress(item);
+        }))
+      }, (item: MediaItem) => `jfl_${item.id}_${item.favorite === true ? 1 : 0}_${item.playedPercent !== undefined ? item.playedPercent : 0}`)
+    }
+    .width('100%')
+  }
+
+  @Builder
+  JellyfinFilterSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#A6000000')
+        .onClick(() => {
+          this.jfShowFilter = false;
+        })
+      Column() {
+        Row() {
+          Text('筛选')
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Ui.TEXT)
+          Blank()
+          Text('关闭')
+            .fontSize(13)
+            .fontColor(Ui.TEXT_MUTED)
+            .padding({ left: 12, top: 6, bottom: 6 })
+            .onClick(() => {
+              this.jfShowFilter = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 18, bottom: 10 })
+        .alignItems(VerticalAlign.Center)
+
+        Scroll() {
+          Column() {
+            Text('类型')
+              .fontSize(12)
+              .fontColor(Ui.TEXT_MUTED)
+              .width('100%')
+              .margin({ bottom: 8 })
+            Flex({ wrap: FlexWrap.Wrap }) {
+              ForEach(this.jellyfinTypeOptions(), (opt: JfOption) => {
+                this.JfOptionChip(opt.label, this.jfTempType === opt.key, 'type', opt.key)
+              }, (opt: JfOption) => `jf_ft_${opt.key}`)
+            }
+            .width('100%')
+
+            Text('观看状态')
+              .fontSize(12)
+              .fontColor(Ui.TEXT_MUTED)
+              .width('100%')
+              .margin({ top: 6, bottom: 8 })
+            Flex({ wrap: FlexWrap.Wrap }) {
+              ForEach(this.jellyfinWatchedOptions(), (opt: JfOption) => {
+                this.JfOptionChip(opt.label, this.jfTempWatched === opt.key, 'watched', opt.key)
+              }, (opt: JfOption) => `jf_fw_${opt.key}`)
+            }
+            .width('100%')
+
+            Text('评分')
+              .fontSize(12)
+              .fontColor(Ui.TEXT_MUTED)
+              .width('100%')
+              .margin({ top: 6, bottom: 8 })
+            Flex({ wrap: FlexWrap.Wrap }) {
+              ForEach(this.jellyfinRatingOptions(), (opt: JfOption) => {
+                this.JfOptionChip(opt.label, this.jfTempMinRating === opt.key, 'rating', opt.key)
+              }, (opt: JfOption) => `jf_fr_${opt.key}`)
+            }
+            .width('100%')
+
+            Text('题材')
+              .fontSize(12)
+              .fontColor(Ui.TEXT_MUTED)
+              .width('100%')
+              .margin({ top: 6, bottom: 8 })
+            if (this.jfFacetsGenres.length === 0) {
+              Text('暂无题材筛选项')
+                .fontSize(12)
+                .fontColor(Ui.TEXT_FAINT)
+                .width('100%')
+                .margin({ bottom: 8 })
+            } else {
+              Flex({ wrap: FlexWrap.Wrap }) {
+                this.JfOptionChip('全部', this.jfTempGenre.length === 0, 'genre', '')
+                ForEach(this.jfFacetsGenres, (g: string) => {
+                  this.JfOptionChip(g, this.jfTempGenre === g, 'genre', g)
+                }, (g: string) => `jf_fg_${g}`)
+              }
+              .width('100%')
+            }
+
+            Text('年份')
+              .fontSize(12)
+              .fontColor(Ui.TEXT_MUTED)
+              .width('100%')
+              .margin({ top: 6, bottom: 8 })
+            if (this.jfFacetsYears.length === 0) {
+              Text('暂无年份筛选项')
+                .fontSize(12)
+                .fontColor(Ui.TEXT_FAINT)
+                .width('100%')
+                .margin({ bottom: 8 })
+            } else {
+              Flex({ wrap: FlexWrap.Wrap }) {
+                this.JfOptionChip('全部', this.jfTempYear.length === 0, 'year', '')
+                ForEach(this.jfFacetsYears, (y: number) => {
+                  this.JfOptionChip(String(y), this.jfTempYear === String(y), 'year', String(y))
+                }, (y: number) => `jf_fy_${y}`)
+              }
+              .width('100%')
+            }
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 8 })
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .constraintSize({ maxHeight: 520 })
+        .scrollBar(BarState.Off)
+
+        Row() {
+          Button('重置')
+            .fontSize(13)
+            .height(40)
+            .padding({ left: 18, right: 18 })
+            .backgroundColor(Ui.CHIP_BG)
+            .fontColor(Ui.TEXT_SOFT)
+            .border({ width: 1, color: Ui.BORDER })
+            .borderRadius(20)
+            .onClick(() => {
+              this.resetJfTempFilters();
+            })
+          Blank()
+          Button('取消')
+            .fontSize(13)
+            .height(40)
+            .padding({ left: 18, right: 18 })
+            .backgroundColor(Ui.CHIP_BG)
+            .fontColor(Ui.TEXT_SOFT)
+            .border({ width: 1, color: Ui.BORDER })
+            .borderRadius(20)
+            .onClick(() => {
+              this.jfShowFilter = false;
+            })
+          Button('应用')
+            .fontSize(13)
+            .height(40)
+            .padding({ left: 22, right: 22 })
+            .backgroundColor(this.accent)
+            .fontColor(this.onAccent)
+            .borderRadius(20)
+            .margin({ left: 10 })
+            .onClick(() => {
+              this.applyJfFilter();
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 24 })
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .backgroundColor(Ui.SURFACE)
+      .borderRadius({ topLeft: 24, topRight: 24 })
+      .border({ width: 1, color: Ui.BORDER_SOFT })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  JellyfinSortSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#A6000000')
+        .onClick(() => {
+          this.jfShowSort = false;
+        })
+      Column() {
+        Row() {
+          Text('排序')
+            .fontSize(19)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Ui.TEXT)
+          Blank()
+          Text('关闭')
+            .fontSize(13)
+            .fontColor(Ui.TEXT_MUTED)
+            .padding({ left: 12, top: 6, bottom: 6 })
+            .onClick(() => {
+              this.jfShowSort = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 18, bottom: 10 })
+        .alignItems(VerticalAlign.Center)
+
+        Column() {
+          Text('排序方式')
+            .fontSize(12)
+            .fontColor(Ui.TEXT_MUTED)
+            .width('100%')
+            .margin({ bottom: 8 })
+          ForEach(this.jellyfinSortOptions(), (opt: JfOption) => {
+            Row() {
+              Text(opt.label)
+                .fontSize(14)
+                .fontWeight(this.jfTempSort === opt.key ? FontWeight.Bold : FontWeight.Regular)
+                .fontColor(this.jfTempSort === opt.key ? Ui.TEXT : Ui.TEXT_SOFT)
+              Blank()
+              if (this.jfTempSort === opt.key) {
+                Text('●')
+                  .fontSize(12)
+                  .fontColor(this.accent)
+              }
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+            .backgroundColor(this.jfTempSort === opt.key ? '#1B2937' : Ui.SURFACE_ALT)
+            .borderRadius(12)
+            .border({ width: 1, color: this.jfTempSort === opt.key ? this.accentDim : Ui.BORDER_SOFT })
+            .margin({ bottom: 8 })
+            .onClick(() => {
+              this.jfTempSort = opt.key;
+            })
+          }, (opt: JfOption) => `jf_sort_${opt.key}`)
+
+          Text('排序方向')
+            .fontSize(12)
+            .fontColor(Ui.TEXT_MUTED)
+            .width('100%')
+            .margin({ top: 6, bottom: 8 })
+          Row({ space: 10 }) {
+            Text('↑ 升序')
+              .fontSize(12)
+              .fontColor(!this.jfTempSortDesc ? this.onAccent : Ui.TEXT_SOFT)
+              .backgroundColor(!this.jfTempSortDesc ? this.accent : Ui.CHIP_BG)
+              .border({ width: 1, color: !this.jfTempSortDesc ? this.accent : Ui.BORDER })
+              .borderRadius(15)
+              .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+              .onClick(() => {
+                this.jfTempSortDesc = false;
+              })
+            Text('↓ 降序')
+              .fontSize(12)
+              .fontColor(this.jfTempSortDesc ? this.onAccent : Ui.TEXT_SOFT)
+              .backgroundColor(this.jfTempSortDesc ? this.accent : Ui.CHIP_BG)
+              .border({ width: 1, color: this.jfTempSortDesc ? this.accent : Ui.BORDER })
+              .borderRadius(15)
+              .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+              .onClick(() => {
+                this.jfTempSortDesc = true;
+              })
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 8 })
+        .alignItems(HorizontalAlign.Start)
+
+        Row() {
+          Blank()
+          Button('取消')
+            .fontSize(13)
+            .height(40)
+            .padding({ left: 18, right: 18 })
+            .backgroundColor(Ui.CHIP_BG)
+            .fontColor(Ui.TEXT_SOFT)
+            .border({ width: 1, color: Ui.BORDER })
+            .borderRadius(20)
+            .onClick(() => {
+              this.jfShowSort = false;
+            })
+          Button('应用')
+            .fontSize(13)
+            .height(40)
+            .padding({ left: 22, right: 22 })
+            .backgroundColor(this.accent)
+            .fontColor(this.onAccent)
+            .borderRadius(20)
+            .margin({ left: 10 })
+            .onClick(() => {
+              this.applyJfSort();
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 24 })
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .backgroundColor(Ui.SURFACE)
+      .borderRadius({ topLeft: 24, topRight: 24 })
+      .border({ width: 1, color: Ui.BORDER_SOFT })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   // ==================== UI：主内容 ====================
 
   @Builder
   HomeContent() {
-    Scroll() {
+    Scroll(this.pageScroller) {
       Column() {
         if (this.isSourceHome()) {
           if (this.homeResume.length === 0 && this.homeNextUp.length === 0 &&
@@ -1610,6 +2535,61 @@ struct LibraryHomePage {
           .width('100%')
           .padding({ top: 180, left: 24, right: 24 })
           .alignItems(HorizontalAlign.Center)
+        } else if (this.isJellyfinContentLibrary()) {
+          this.JellyfinLibraryHeader()
+          this.JellyfinLibraryControls()
+          if (this.items.length === 0) {
+            Column() {
+              Text(this.jfViewMode === 'folder' ? '这个文件夹是空的' : '没有符合条件的内容')
+                .fontSize(19)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Ui.TEXT)
+              if (this.jfViewMode !== 'folder' && this.jfActiveFilterCount() > 0) {
+                Text('调整筛选条件后再试试')
+                  .fontSize(13)
+                  .fontColor(Ui.TEXT_MUTED)
+                  .margin({ top: 8 })
+                Button('重置筛选')
+                  .fontSize(13)
+                  .height(38)
+                  .padding({ left: 18, right: 18 })
+                  .backgroundColor(Ui.CHIP_BG)
+                  .fontColor(Ui.TEXT_SOFT)
+                  .border({ width: 1, color: Ui.BORDER })
+                  .borderRadius(19)
+                  .margin({ top: 18 })
+                  .onClick(() => {
+                    this.clearJfFilters();
+                  })
+              }
+            }
+            .width('100%')
+            .padding({ top: 110, left: 24, right: 24 })
+            .alignItems(HorizontalAlign.Center)
+          } else if (this.jfViewMode === 'list') {
+            this.JellyfinListView()
+          } else {
+            this.CardsGrid()
+          }
+          if (this.jfViewMode !== 'folder' && this.items.length > 0 && this.jfHasMore) {
+            Row() {
+              Button(this.jfLoadingMore ? '加载中…' : '加载更多')
+                .fontSize(13)
+                .height(38)
+                .padding({ left: 22, right: 22 })
+                .backgroundColor(Ui.CHIP_BG)
+                .fontColor(Ui.TEXT_SOFT)
+                .border({ width: 1, color: Ui.BORDER })
+                .borderRadius(19)
+                .enabled(!this.jfLoadingMore)
+                .onClick(() => {
+                  this.loadMoreJellyfinLibrary();
+                })
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+            .padding({ top: 6, bottom: 28 })
+          }
         } else {
           if (this.depth === 0 && this.showGridHero()) {
             this.HeroSection(this.heroItem() as MediaItem)
@@ -2075,6 +3055,12 @@ struct LibraryHomePage {
 
         if (this.showSwitcher) {
           this.SwitcherSheet()
+        }
+        if (this.jfShowFilter) {
+          this.JellyfinFilterSheet()
+        }
+        if (this.jfShowSort) {
+          this.JellyfinSortSheet()
         }
 
         if (this.loading || this.libraryLoading) {

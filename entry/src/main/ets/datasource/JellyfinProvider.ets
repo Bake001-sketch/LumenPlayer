@@ -1,6 +1,7 @@
 import { AppEnv } from '../common/AppEnv';
 import { httpRequest } from '../common/HttpClient';
 import {
+  LibraryFacets,
   ListOptions,
   MediaItem,
   MediaPerson,
@@ -21,6 +22,11 @@ import {
 interface JellyfinUser {
   Id: string;
   Name: string;
+}
+
+interface JellyfinFiltersResponse {
+  Genres?: string[];
+  Years?: number[];
 }
 
 interface JellyfinAuthResponse {
@@ -815,6 +821,60 @@ export class JellyfinProvider implements MediaProvider {
     return s;
   }
 
+  /** 生成 Jellyfin 组合筛选参数（题材 / 年份 / 观看状态 / 最低评分） */
+  private filterParams(options: ListOptions | undefined): string {
+    if (!options) {
+      return '';
+    }
+    let s = '';
+    if (options.genres && options.genres.length > 0) {
+      s += `&Genres=${encodeURIComponent(options.genres).split('%2C').join(',')}`;
+    }
+    if (options.years && options.years.length > 0) {
+      s += `&Years=${encodeURIComponent(options.years).split('%2C').join(',')}`;
+    }
+    if (options.filters && options.filters.length > 0) {
+      s += `&Filters=${encodeURIComponent(options.filters)}`;
+    }
+    if (options.minCommunityRating !== undefined && options.minCommunityRating > 0) {
+      s += `&MinCommunityRating=${options.minCommunityRating}`;
+    }
+    return s;
+  }
+
+  /** 获取媒体库可用筛选项（题材 / 年份） */
+  async getLibraryFacets(source: SourceConfig, parentId: string): Promise<LibraryFacets> {
+    const out: LibraryFacets = { genres: [], years: [] };
+    try {
+      await this.ensureAuth(source);
+      const base = this.baseUrl(source);
+      const uid = encodeURIComponent(source.userId);
+      const url = `${base}/Items/Filters?UserId=${uid}&ParentId=${encodeURIComponent(parentId)}`;
+      const body = await this.getJson(url, source);
+      const parsed = JSON.parse(body) as JellyfinFiltersResponse;
+      if (parsed.Genres !== undefined && parsed.Genres.length > 0) {
+        for (const g of parsed.Genres) {
+          if (g.trim().length > 0) {
+            out.genres.push(g.trim());
+          }
+        }
+        out.genres.sort((a: string, b: string) => a.localeCompare(b));
+      }
+      if (parsed.Years !== undefined && parsed.Years.length > 0) {
+        for (const y of parsed.Years) {
+          const n = Number(y);
+          if (n > 0 && out.years.indexOf(n) < 0) {
+            out.years.push(n);
+          }
+        }
+        out.years.sort((a: number, b: number) => b - a);
+      }
+    } catch (e) {
+      // 筛选项获取失败时返回空列表，不影响浏览
+    }
+    return out;
+  }
+
   /** 季/单集等不支持服务端分页的端点：本地应用筛选/排序/分页 */
   private applyLocalOptions(items: JellyfinItem[], options: ListOptions | undefined): JellyfinItem[] {
     if (!options) {
@@ -1002,9 +1062,10 @@ export class JellyfinProvider implements MediaProvider {
       } else {
         const include = itemTypes.length > 0 ? itemTypes :
           'Movie,Episode,Video,Series,Season,Folder,BoxSet,MusicVideo,Audio,MusicAlbum,MusicArtist';
-        const url = `${base}/Users/${uid}/Items?ParentId=${encodeURIComponent(path)}&Recursive=false` +
-          `${this.pagingParams(options, 'SortName', 'Ascending')}&${this.itemFields}` +
-          `&IncludeItemTypes=${encodeURIComponent(include)}`;
+        const recursive = options.recursive === true ? 'true' : 'false';
+        const url = `${base}/Users/${uid}/Items?ParentId=${encodeURIComponent(path)}&Recursive=${recursive}` +
+          `${this.pagingParams(options, 'SortName', 'Ascending')}${this.filterParams(options)}` +
+          `&${this.itemFields}&IncludeItemTypes=${encodeURIComponent(include)}`;
         raw = await this.fetchItems(url, source);
       }
     }
