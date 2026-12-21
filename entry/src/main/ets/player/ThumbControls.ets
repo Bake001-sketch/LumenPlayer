@@ -563,6 +563,7 @@ struct DouyinBar {
   @Prop chromeOpacity: number = 0.55;
   @Prop followThemeColor: boolean = true;
   @Prop precisionEnabled: boolean = true;
+  @Prop hidePreview: boolean = false;
   @State engaged: boolean = false;
   @State precision: boolean = false;
   @State localMs: number = 0;
@@ -745,7 +746,7 @@ struct DouyinBar {
   build() {
     Stack() {
       this.BarArea()
-      if (this.engaged) {
+      if (this.engaged && !this.hidePreview) {
         this.Preview()
       }
     }
@@ -766,6 +767,7 @@ export struct ThumbControls {
   @Prop followThemeColor: boolean = true;
   @Prop precisionMode: boolean = true;
   @Prop buttonScale: number = 1;
+  @Prop hideScrubPreview: boolean = false;
   @Prop @Watch('onFloatingSettingChange') floatingLeft: number = -1;
   @Prop @Watch('onFloatingSettingChange') floatingTop: number = -1;
   @Prop playing: boolean = false;
@@ -1392,6 +1394,7 @@ export struct ThumbControls {
       chromeOpacity: this.chromeOpacity,
       followThemeColor: this.followThemeColor,
       precisionEnabled: this.precisionMode,
+      hidePreview: this.hideScrubPreview,
       onEngagedChange: (engaged: boolean) => {
         this.douyinEngaged = engaged;
       },

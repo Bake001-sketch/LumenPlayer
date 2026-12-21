@@ -1643,7 +1643,8 @@ struct PlayerPage {
     }
     this.hideTimer = setTimeout(() => {
       this.hideTimer = -1;
-      if (this.status === 'playing' && this.panel === 0 && !this.settingsOpen && !this.locked) {
+      // 拖动进度条期间不自动隐藏控制栏，避免 Slider 被卸载导致拖动结束事件丢失
+      if (!this.dragging && this.status === 'playing' && this.panel === 0 && !this.settingsOpen && !this.locked) {
         this.controlsVisible = false;
       }
     }, delay);
@@ -3193,16 +3194,24 @@ struct PlayerPage {
     return `${tp.tileUrlPrefix}${tileIndex}.jpg${tp.tileQuery}`;
   }
 
+  private tpMaxWidth(): number {
+    if (this.rootW <= 0) {
+      return 280;
+    }
+    // 竖屏约 66% 屏宽，横屏最大 300vp
+    return Math.max(220, Math.min(300, this.rootW * 0.66));
+  }
+
   private tpDisplayW(): number {
     const tp = this.trickplayInfo;
     if (!tp || tp.width <= 0 || tp.height <= 0) {
-      return 160;
+      return 240;
     }
     const ratio = tp.width / tp.height;
-    let w = 168;
+    let w = this.tpMaxWidth();
     let h = Math.round(w / ratio);
-    if (h > 96) {
-      h = 96;
+    if (h > 180) {
+      h = 180;
       w = Math.round(h * ratio);
     }
     return w;
@@ -3211,13 +3220,13 @@ struct PlayerPage {
   private tpDisplayH(): number {
     const tp = this.trickplayInfo;
     if (!tp || tp.width <= 0 || tp.height <= 0) {
-      return 90;
+      return 135;
     }
     const ratio = tp.width / tp.height;
-    let w = 168;
+    let w = this.tpMaxWidth();
     let h = Math.round(w / ratio);
-    if (h > 96) {
-      h = 96;
+    if (h > 180) {
+      h = 180;
       w = Math.round(h * ratio);
     }
     return h;
@@ -3245,23 +3254,32 @@ struct PlayerPage {
     return this.hasTrickplay() ? this.tpDisplayW() + 12 : 72;
   }
 
+  private previewBubbleH(): number {
+    return this.hasTrickplay() ? this.tpDisplayH() + 36 : 36;
+  }
+
   private previewBubbleX(ms: number): number {
     const bw = this.previewBubbleW();
     if (this.isThumbMode()) {
       return Math.max(8, (this.rootW - bw) / 2);
     }
-    const trackLeft = 16 + 52;
-    const trackRight = this.rootW - 16 - 52;
+    const trackLeft = 79;
+    const trackRight = this.rootW - 79;
     const ratio = this.durationMs > 0 ? clampNum(ms / this.durationMs, 0, 1) : 0;
     const cx = trackLeft + ratio * Math.max(1, trackRight - trackLeft);
     return clampNum(cx - bw / 2, 8, Math.max(8, this.rootW - bw - 8));
   }
 
   private previewBubbleY(): number {
+    const bh = this.previewBubbleH();
     if (this.isThumbMode()) {
-      return Math.max(64, this.rootH - 246);
+      // 横屏：贴在底部拇指控件上方，同时不遮挡顶部栏
+      const anchored = this.rootH - 110 - bh;
+      return Math.max(64, Math.min(this.rootH - 246, anchored));
     }
-    return Math.max(96, this.rootH - 268);
+    // 竖屏：贴在进度条/快进按钮区域上方
+    const anchored = this.rootH - 180 - bh;
+    return Math.max(72, Math.min(this.rootH - 268, anchored));
   }
 
   /** 当前预览气泡应显示的时间点（@Builder 内直接读取状态，保证拖动过程中实时刷新） */
@@ -3298,6 +3316,21 @@ struct PlayerPage {
     }, 1500);
   }
 
+  /** 完成一次竖屏进度条拖动/点击（幂等：避免 End 与兜底触摸事件重复执行） */
+  private commitSliderSeek(value: number): void {
+    this.dragging = false;
+    this.seekPreviewMs = -1;
+    if (this.status === 'completed') {
+      this.cancelCompletionPlanning();
+    }
+    this.player.seekTo(value);
+    this.currentMs = value;
+    this.sliderValue = value;
+    this.flashSeekPreview(value);
+    this.pushSessionState(true);
+    this.showControls();
+  }
+
   @Builder
   TrickplayThumb() {
     Stack() {
@@ -3327,17 +3360,17 @@ struct PlayerPage {
         this.TrickplayThumb()
       }
       Text(formatClock(this.previewDisplayMs()))
-        .fontSize(13)
+        .fontSize(14)
         .fontWeight(FontWeight.Bold)
         .fontColor('#FFFFFF')
-        .margin({ top: this.hasTrickplay() ? 4 : 0 })
+        .margin({ top: this.hasTrickplay() ? 5 : 0 })
     }
     .width(this.previewBubbleW())
     .padding({ left: 6, right: 6, top: 6, bottom: 6 })
     .backgroundColor('#E6141A22')
-    .borderRadius(10)
+    .borderRadius(12)
     .border({ width: 1, color: 'rgba(255,255,255,0.25)' })
-    .shadow({ radius: 10, color: '#66000000', offsetX: 0, offsetY: 3 })
+    .shadow({ radius: 12, color: '#77000000', offsetX: 0, offsetY: 4 })
     .alignItems(HorizontalAlign.Center)
     .position({ x: this.previewBubbleX(this.previewDisplayMs()), y: this.previewBubbleY() })
     .hitTestBehavior(HitTestMode.None)
@@ -3345,33 +3378,36 @@ struct PlayerPage {
 
   @Builder
   SeekBubbleOverlay() {
-    Column() {
+    Row() {
       if (this.hasTrickplay()) {
         this.TrickplayThumb()
       }
-      Text(formatClock(this.previewTargetMs))
-        .margin({ top: this.hasTrickplay() ? 4 : 0 })
-        .fontSize(20)
-        .fontWeight(FontWeight.Bold)
-        .fontColor('#FFFFFF')
-      Text(`变化 ${formatDelta(this.previewDeltaMs)}    总长 ${formatClock(this.durationMs)}`)
-        .fontSize(12)
-        .fontColor('#FFFFFF')
-        .margin({ top: 1 })
-      if (this.previewPrecision) {
-        Text('精密 1/10')
-          .fontSize(11)
+      Column() {
+        Text(formatClock(this.previewTargetMs))
+          .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor('#8BE9A8')
+          .fontColor('#FFFFFF')
+        Text(`变化 ${formatDelta(this.previewDeltaMs)}    总长 ${formatClock(this.durationMs)}`)
+          .fontSize(12)
+          .fontColor('#FFFFFF')
           .margin({ top: 2 })
+        if (this.previewPrecision) {
+          Text('精密 1/10')
+            .fontSize(11)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#8BE9A8')
+            .margin({ top: 2 })
+        }
+        if (this.previewAtStart || this.previewAtEnd) {
+          Text('已到边界')
+            .fontSize(11)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFC857')
+            .margin({ top: 2 })
+        }
       }
-      if (this.previewAtStart || this.previewAtEnd) {
-        Text('已到边界')
-          .fontSize(11)
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#FFC857')
-          .margin({ top: 2 })
-      }
+      .margin({ left: this.hasTrickplay() ? 16 : 0 })
+      .alignItems(this.hasTrickplay() ? HorizontalAlign.Start : HorizontalAlign.Center)
     }
     .width(this.rootW - 48)
     .position({ x: 24, y: 28 })
@@ -3379,7 +3415,8 @@ struct PlayerPage {
     .backgroundColor('rgba(74,74,74,0.25)')
     .borderRadius(12)
     .border({ width: 1, color: 'rgba(255,255,255,0.28)' })
-    .alignItems(HorizontalAlign.Center)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
     .hitTestBehavior(HitTestMode.None)
   }
 
@@ -3961,6 +3998,7 @@ struct PlayerPage {
                   this.sliderValue = value;
                   if (mode === SliderChangeMode.Begin) {
                     this.dragging = true;
+                    this.cancelHide();
                     this.clearPreviewFlash();
                     this.seekPreviewMs = value;
                     this.ensureTrickplayTile(value);
@@ -3972,17 +4010,20 @@ struct PlayerPage {
                       this.seekPreviewMs = value;
                       this.ensureTrickplayTile(value);
                     }
-                  } else if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-                    this.dragging = false;
-                    this.seekPreviewMs = -1;
-                    if (this.status === 'completed') {
-                      this.cancelCompletionPlanning();
+                  } else if (mode === SliderChangeMode.End) {
+                    if (this.dragging) {
+                      this.commitSliderSeek(value);
                     }
-                    this.player.seekTo(value);
-                    this.currentMs = value;
-                    this.flashSeekPreview(value);
-                    this.pushSessionState(true);
-                    this.showControls();
+                  } else if (mode === SliderChangeMode.Click) {
+                    this.commitSliderSeek(value);
+                  }
+                })
+                .onTouch((event: TouchEvent) => {
+                  // 兜底：若拖动结束事件因手势取消等原因未送达，抬手/取消时也完成 seek 并收起预览
+                  if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                    if (this.dragging) {
+                      this.commitSliderSeek(this.sliderValue);
+                    }
                   }
                 })
               Text(formatDuration(this.durationMs))
@@ -4091,6 +4132,7 @@ struct PlayerPage {
           followThemeColor: this.thumbSettings.followThemeColor,
           precisionMode: this.thumbSettings.precisionMode,
           buttonScale: this.thumbSettings.buttonScale,
+          hideScrubPreview: this.hasTrickplay(),
           floatingLeft: this.thumbSettings.floatingLeft,
           floatingTop: this.thumbSettings.floatingTop,
           playing: this.isPlaying(),
