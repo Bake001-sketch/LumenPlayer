@@ -46,6 +46,7 @@ import {
 import { ThumbControls } from '../player/ThumbControls';
 import {
   ZERO_INSETS,
+  ThumbMetrics,
   clampNum,
   formatClock,
   formatDelta,
@@ -53,7 +54,10 @@ import {
   computeThumbSeek,
   thumbBarWidthDp,
   hitThumbControl,
-  ThumbHitContext
+  ThumbHitContext,
+  blackA,
+  whiteA,
+  accentA
 } from '../player/ThumbMath';
 
 interface PlayerParams {
@@ -1668,6 +1672,19 @@ struct PlayerPage {
     return this.thumbSettings.layout !== ThumbLayout.OFF && this.rootW > 0 && this.rootW > this.rootH;
   }
 
+  /** 拇指控件统一的半透明底色 / 描边 / 前景色（跟随透明度设置） */
+  private thumbChromeBg(base: number): string {
+    return blackA(ThumbMetrics.alpha(this.thumbSettings.chromeOpacity, base));
+  }
+
+  private thumbChromeBorder(base: number): string {
+    return whiteA(ThumbMetrics.alpha(this.thumbSettings.chromeOpacity, base));
+  }
+
+  private thumbChromeFg(base: number): string {
+    return whiteA(ThumbMetrics.iconAlpha(this.thumbSettings.chromeOpacity, base));
+  }
+
   private rightHand(): boolean {
     return this.thumbSettings.hand === ThumbHand.RIGHT;
   }
@@ -2936,14 +2953,14 @@ struct PlayerPage {
   ThumbTopBar() {
     Row() {
       Text('‹ 返回')
-        .fontColor('#FFFFFF')
+        .fontColor(this.thumbChromeFg(0.92))
         .fontSize(15)
         .padding({ right: 12, top: 10, bottom: 10 })
         .onClick(() => {
           router.back();
         })
       Text(this.title)
-        .fontColor('#FFFFFF')
+        .fontColor(this.thumbChromeFg(0.92))
         .fontSize(15)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -2951,10 +2968,20 @@ struct PlayerPage {
       if (!this.audioMode) {
         Text('画中画')
           .fontSize(13)
-          .fontColor(this.pipActive ? Ui.ON_ACCENT : '#FFFFFF')
-          .padding({ left: 9, right: 9, top: 6, bottom: 6 })
-          .backgroundColor(this.pipActive ? Ui.ACCENT : '#33FFFFFF')
-          .borderRadius(14)
+          .fontColor(this.pipActive
+            ? (this.thumbSettings.followThemeColor ? accentA(ThumbMetrics.iconAlpha(this.thumbSettings.chromeOpacity, 0.92)) : '#FFFFFF')
+            : this.thumbChromeFg(0.86))
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .backgroundColor(this.pipActive
+            ? (this.thumbSettings.followThemeColor ? accentA(ThumbMetrics.alpha(this.thumbSettings.chromeOpacity, 0.22)) : whiteA(0.16))
+            : this.thumbChromeBg(0.34))
+          .border({
+            width: 1,
+            color: this.pipActive
+              ? (this.thumbSettings.followThemeColor ? accentA(ThumbMetrics.alpha(this.thumbSettings.chromeOpacity, 0.48)) : whiteA(0.34))
+              : this.thumbChromeBorder(0.18)
+          })
+          .borderRadius(16)
           .margin({ right: 8 })
           .onClick(() => {
             this.enterPip();
@@ -2962,19 +2989,21 @@ struct PlayerPage {
       }
       Text('控件')
         .fontSize(13)
-        .fontColor('#FFFFFF')
+        .fontColor(this.thumbChromeFg(0.86))
         .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-        .backgroundColor('#33FFFFFF')
-        .borderRadius(14)
+        .backgroundColor(this.thumbChromeBg(0.34))
+        .border({ width: 1, color: this.thumbChromeBorder(0.18) })
+        .borderRadius(16)
         .onClick(() => {
           this.openSettingsPanel();
         })
       Text('锁')
         .fontSize(12)
-        .fontColor('#FFFFFF')
-        .padding({ left: 9, right: 9, top: 6, bottom: 6 })
-        .backgroundColor('#33FFFFFF')
-        .borderRadius(14)
+        .fontColor(this.thumbChromeFg(0.86))
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .backgroundColor(this.thumbChromeBg(0.34))
+        .border({ width: 1, color: this.thumbChromeBorder(0.18) })
+        .borderRadius(16)
         .margin({ left: 8 })
         .onClick(() => {
           this.lockControls();
@@ -3196,9 +3225,13 @@ struct PlayerPage {
 
   private tpMaxWidth(): number {
     if (this.rootW <= 0) {
-      return 280;
+      return 240;
     }
-    // 竖屏约 66% 屏宽，横屏最大 300vp
+    if (this.isThumbMode()) {
+      // 横屏拇指模式：保持清晰但不抢占画面，最大 240vp
+      return Math.max(200, Math.min(240, this.rootW * 0.28));
+    }
+    // 竖屏约 66% 屏宽
     return Math.max(220, Math.min(300, this.rootW * 0.66));
   }
 
@@ -3360,17 +3393,22 @@ struct PlayerPage {
         this.TrickplayThumb()
       }
       Text(formatClock(this.previewDisplayMs()))
-        .fontSize(14)
+        .fontSize(this.isThumbMode() ? 13 : 14)
         .fontWeight(FontWeight.Bold)
-        .fontColor('#FFFFFF')
+        .fontColor(this.isThumbMode() ? this.thumbChromeFg(0.92) : '#FFFFFF')
         .margin({ top: this.hasTrickplay() ? 5 : 0 })
     }
     .width(this.previewBubbleW())
     .padding({ left: 6, right: 6, top: 6, bottom: 6 })
-    .backgroundColor('#E6141A22')
+    .backgroundColor(this.isThumbMode() ? this.thumbChromeBg(0.46) : '#E6141A22')
     .borderRadius(12)
-    .border({ width: 1, color: 'rgba(255,255,255,0.25)' })
-    .shadow({ radius: 12, color: '#77000000', offsetX: 0, offsetY: 4 })
+    .border({ width: 1, color: this.isThumbMode() ? this.thumbChromeBorder(0.18) : 'rgba(255,255,255,0.25)' })
+    .shadow({
+      radius: this.isThumbMode() ? 6 : 12,
+      color: this.isThumbMode() ? '#33000000' : '#77000000',
+      offsetX: 0,
+      offsetY: this.isThumbMode() ? 2 : 4
+    })
     .alignItems(HorizontalAlign.Center)
     .position({ x: this.previewBubbleX(this.previewDisplayMs()), y: this.previewBubbleY() })
     .hitTestBehavior(HitTestMode.None)
@@ -3386,10 +3424,10 @@ struct PlayerPage {
         Text(formatClock(this.previewTargetMs))
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor('#FFFFFF')
+          .fontColor(this.thumbChromeFg(0.94))
         Text(`变化 ${formatDelta(this.previewDeltaMs)}    总长 ${formatClock(this.durationMs)}`)
           .fontSize(12)
-          .fontColor('#FFFFFF')
+          .fontColor(this.thumbChromeFg(0.78))
           .margin({ top: 2 })
         if (this.previewPrecision) {
           Text('精密 1/10')
@@ -3412,9 +3450,9 @@ struct PlayerPage {
     .width(this.rootW - 48)
     .position({ x: 24, y: 28 })
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-    .backgroundColor('rgba(74,74,74,0.25)')
+    .backgroundColor(this.thumbChromeBg(0.46))
     .borderRadius(12)
-    .border({ width: 1, color: 'rgba(255,255,255,0.28)' })
+    .border({ width: 1, color: this.thumbChromeBorder(0.18) })
     .justifyContent(FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
     .hitTestBehavior(HitTestMode.None)
